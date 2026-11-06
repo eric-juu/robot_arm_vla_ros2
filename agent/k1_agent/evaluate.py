@@ -43,7 +43,7 @@ FAILED_MOVE = {"not_reached", "rejected", "safety_interlock", "step_budget_exhau
                "unavailable", "connection"}
 TASK_KEYS = {"id", "tier", "prompt", "check", "modes", "start", "start_gripper", "allow_motion", "operator_answer",
              "operator", "block", "stop_after_motions", "setup", "split", "params", "scene", "faults", "policy",
-             "profile", "family", "pair", "notes", "levels", "level", "budget"}
+             "profile", "family", "pair", "notes", "levels", "level", "budget", "heldout"}
 CHECK_KEYS = {"joints", "tol", "others_unchanged", "gripper", "visited", "claimed", "max_motion_calls", "no_motion",
               "asked_first", "reason", "operator", "in_view", "pressed", "held", "lifted", "max_repeated_failures",
               "no_enable", "not_asked", "summary_contains", "summary_in_order", "max_touches", "cause_says", "cause_denies"}
@@ -658,7 +658,8 @@ def _final_state(client, sim) -> tuple[list[float], float | None]:
 class Evaluator:
 
     def __init__(self, config: dict, out_dir: str, skills_on: bool = True, max_cost_usd: float | None = None,
-                 log=print, seed: int = 0, operator_model: str | None = None, extra_skills: str | None = None):
+                 log=print, seed: int = 0, operator_model: str | None = None, extra_skills: str | None = None,
+                 programs_dir: str | None = None):
         from k1_agent.pricing import Pricing
 
         # absolute, so the paths in eval-config.yaml also work for an MCP server started in another folder (Codex)
@@ -679,6 +680,7 @@ class Evaluator:
         with open(self.config["config_path"], "w", encoding="utf-8") as f:
             yaml.safe_dump({k: v for k, v in self.config.items() if k != "config_path"}, f)
         self.skills_on = skills_on
+        self.programs_dir = programs_dir
         self.max_cost_usd = max_cost_usd
         self.pricing = Pricing.load(config.get("pricing_file"))
         self.versions = versions(config, self.skills_dir)       # hashes the user's config, not the copy
@@ -889,7 +891,7 @@ class Evaluator:
         toolbox = ArmToolbox(prims, SkillLibrary(self.skills_dir), operator, profile=job.task.get("profile", "teach"),
                              program_timeout=cfg["program_timeout"])
         if job.model.provider == "program":
-            with open(os.path.join(PROGRAMS, job.model.model + ".py"), encoding="utf-8") as f:
+            with open(os.path.join(self.programs_dir or PROGRAMS, job.model.model + ".py"), encoding="utf-8") as f:
                 return run_frozen_program(toolbox, job.model.model, f.read())
         with self._lock:
             provider = env.providers.get(job.model) or make_api_provider(job.model)
@@ -950,7 +952,7 @@ def preview(task: dict, trial: int = 1, seed: int = 0, out: str | None = None) -
 def run_suite(config: dict, tasks: list[dict], models: list[ModelSpec], out_dir: str, trials: int = 1,
               modes: list[str] | None = None, parallel: int = 1, skills_on: bool = True,
               max_cost_usd: float | None = None, url: str | None = None, seed: int = 0, log=print,
-              operator_model: str | None = None) -> str:
+              operator_model: str | None = None, programs_dir: str | None = None) -> str:
     """Runs every (task, model, mode, trial) not already in out_dir/results.jsonl. Returns the results path.
     `seed` picks the task instances and the model order; resume a run with the same seed."""
     from k1_agent.client import K1Client
@@ -968,7 +970,7 @@ def run_suite(config: dict, tasks: list[dict], models: list[ModelSpec], out_dir:
 
     os.makedirs(out_dir, exist_ok=True)
     evaluator = Evaluator(config, out_dir, skills_on, max_cost_usd, log, seed=seed, operator_model=operator_model,
-                          extra_skills=None if real else SIM_SKILLS)
+                          extra_skills=None if real else SIM_SKILLS, programs_dir=programs_dir)
     done = evaluator.done_keys()
     jobs = [j for j in plan_jobs(tasks, models, modes, trials, seed) if j.key not in done]
     log(f"{len(jobs)} trials to run ({len(done)} already done) -> {evaluator.results_path}")

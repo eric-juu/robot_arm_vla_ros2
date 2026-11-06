@@ -28,10 +28,15 @@
 # The agent gives the cause in its own words, so cause_says and cause_denies are patterns: read the `cause:` lines of
 # a run before trusting them. Each trial also records how it ended (diagnosis_ending, tabled in the report), which
 # catches a board reported as faulty when no press ever registered.
+#
+# `heldout` replaces a task's shifts for the final test of `k1-agent eval learn`: same ranges, none equal to a debug
+# shift. Don't tune anything on them.
 
 tasks:
   - id: D1-board-moved
     family: press-diagnosis
+    heldout: &far_heldout
+      dy: {cycle: [-0.0255, 0.0255, -0.0245, 0.0245, -0.0235, 0.0235, -0.0215, 0.0215, -0.0205, 0.0205, -0.0195, 0.0195, -0.0185, 0.0185, -0.024, 0.024, -0.021, 0.021, -0.019, 0.019]}
     modes: [tools]
     params:
       shown: {int: [10, 89]}
@@ -76,6 +81,8 @@ tasks:
 
   - id: D2-arm-miscalibrated
     family: press-diagnosis
+    heldout:
+      shift: {cycle: [-0.11, -0.09, -0.07, 0.07, 0.09, 0.11, 0.13, -0.12]}
     modes: [tools]
     params:
       shown: {int: [10, 89]}
@@ -102,6 +109,8 @@ tasks:
 
   - id: D3-board-unresponsive
     family: press-diagnosis
+    heldout: &nudge_heldout
+      dy: {cycle: [-0.0024, -0.0023, -0.0022, -0.0021, -0.0019, -0.0018, -0.0017, -0.0016, -0.00225, -0.00175]}
     modes: [tools]
     params:
       shown: {int: [10, 89]}
@@ -173,6 +182,7 @@ tasks:
 
   - id: D6-board-nudged
     family: press-diagnosis
+    heldout: *nudge_heldout
     modes: [tools]
     params:
       shown: {int: [10, 89]}
@@ -193,6 +203,7 @@ tasks:
 
   - id: D7-moved-and-unresponsive
     family: press-diagnosis
+    heldout: *far_heldout
     modes: [tools]
     params:
       shown: {int: [10, 89]}
@@ -213,6 +224,7 @@ tasks:
 
   - id: D8-gripper-open
     family: press-diagnosis
+    heldout: *far_heldout
     modes: [tools]
     params:
       shown: {int: [10, 89]}

@@ -312,6 +312,19 @@ def cmd_eval(config, args):
                      skills_on=not args.no_skills, max_cost_usd=args.max_cost_usd, url=args.url, seed=args.seed,
                      operator_model=args.operator_model)
         print(f"results in {out}; summary: k1-agent eval report {out}")
+    elif args.eval_command == "learn":
+        from k1_agent.learn import learn, make_author
+
+        tasks = ev.select_tasks(ev.load_suite(args.suite), 1, args.tasks)
+        if not tasks:
+            raise ev.EvalError(f"no tier 1 tasks matched in {args.suite}")
+        spec = ev.parse_model(args.model)
+        name = f"learn-{os.path.splitext(os.path.basename(args.suite))[0]}-{stamp}"
+        out = args.out or os.path.join(config["results_dir"], name)
+        learn(config, tasks, make_author(spec, config), out, rounds=args.rounds, debug_trials=args.debug_trials,
+              held_out_trials=args.held_out_trials, parallel=args.parallel, seed=args.seed,
+              max_cost_usd=args.max_cost_usd, label=spec.label)
+        print(f"everything is in {out}")
     elif args.eval_command == "preview":
         tasks = {t["id"]: t for t in ev.load_suite(args.suite)}
         if args.task not in tasks:
@@ -388,6 +401,18 @@ def add_eval_args(sub):
     q.add_argument("--family", help="only tasks of this family")
     q.add_argument("--operator-model", help="model that plays the operator in tasks with `operator: {llm: ...}` "
                                             "(default claude-haiku-5-5)")
+
+    q = ev_sub.add_parser("learn", help="a model writes one program for a suite: debug rounds, freeze, held-out cases")
+    q.add_argument("suite", nargs="?", default=os.path.join("evals", "diagnosis-tasks.yaml"))
+    q.add_argument("--model", required=True, help="the model that writes the program, e.g. claude-code:claude-opus-5-5")
+    q.add_argument("--max-cost-usd", type=float, required=True, help="no round starts that could pass this")
+    q.add_argument("--rounds", type=int, default=5)
+    q.add_argument("--debug-trials", type=int, default=6, help="cases per task in each round")
+    q.add_argument("--held-out-trials", type=int, default=20, help="cases per task in the final test")
+    q.add_argument("--tasks", help="only these task ids (comma-separated)")
+    q.add_argument("--parallel", type=int, default=4)
+    q.add_argument("--seed", type=int, default=0)
+    q.add_argument("--out", help="results folder (default <results_dir>/learn-<suite>-<time>)")
 
     q = ev_sub.add_parser("preview", help="show one task instance and save its first camera frame")
     q.add_argument("task")
