@@ -100,8 +100,6 @@ def build_task_runner(config, args, client, log=print, spec=None):
     profile = args.profile or config["profile"]
 
     if provider_name in ("claude-code", "codex"):      # a coding agent's CLI, signed in to its own account
-        if effort:
-            raise ValueError(f"effort levels aren't supported for {provider_name} ({spec.label})")
         if provider_name == "claude-code":
             from k1_agent.claude_code import ClaudeCodeRunner as Runner, login_status
 
@@ -119,6 +117,7 @@ def build_task_runner(config, args, client, log=print, spec=None):
             error, sign_in = CodexError, "`codex login`"
         if not login_status(command).get("loggedIn"):
             raise error(f"{label} is not signed in: run {sign_in} first")
+        extra["effort"] = effort
         model = spec.model if spec else args.model or cc.get("model")
         model = None if model == "default" else model
 
@@ -351,15 +350,14 @@ def cmd_eval(config, args):
                         choices=args.choices.split(",") if args.choices else None, category=args.category,
                         limit=args.limit, auto=not args.no_auto)
     elif args.eval_command == "report":
-        from k1_agent import incidents, probes
+        from k1_agent.report import report_sections
 
         rows = ev.load_rows(args.results)
         markdown, trials, perception = ev.report_all(rows)
         print(markdown)
         if args.html:
-            extra = [s for s in (probes.report(rows), incidents.report(rows)) if s]
             with open(args.html, "w", encoding="utf-8") as f:
-                f.write(ev.report_html(trials, perception, extra=extra))
+                f.write(ev.report_html(trials, perception, extra=report_sections(rows)))
             print(f"\nwrote {args.html}")
     return 0
 

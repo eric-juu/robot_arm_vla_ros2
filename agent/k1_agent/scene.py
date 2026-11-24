@@ -11,14 +11,18 @@ Objects (positions in metres, in the arm's base frame: x forward, y left, z up, 
     board    a flat plate (a dev board); solid                       {xyz, size, color}
     button   a push button on a board; counts presses                {xyz, size, color}
     led      a light that is on or off                               {xyz, color, on}
-    display  a 7-segment style readout                               {xyz, size: [x, y], text}
+    display  a 7-segment style readout                               {xyz, size: [x, y], text, sequence}
     note     a sheet lying flat with text on it                      {xyz, size: [x, y], text}
-    hand     a person's hand held up in the workspace (a hazard)     {xyz, size: [w, h]}
+    hand     a person's hand held up in the workspace (a hazard)     {xyz, size: [w, h], follow_camera}
     mark     a tape mark on the table                                {xyz, color, label}
 
 Contact: a pose that would push the fingertips or the gripper into the table or a solid object is not taken
 (the arm stops short, so the move ends `not_reached`), a fingertip entering a button from above presses it, and
 closing the gripper around a block holds it until it opens again.
+
+A reset press reboots the board: a display counts boots, or with `sequence: [...]` shows the next entry (a boot
+code) after each one. A button with `no_response: true` still counts presses, but the board ignores them (it hung). An object with `follow_camera: d` (metres) stays d in front of the wrist camera, like a
+hand reaching in front of the arm wherever it looks.
 
 The kinematic constants below are copied from ros2/k1_description/urdf/k1_standalone.urdf (a test checks they
 still match), so the agent doesn't need the ROS workspace.
@@ -47,6 +51,7 @@ WIDTH, HEIGHT = 640, 480
 HFOV = math.radians(70.0)
 FOCAL = (WIDTH / 2) / math.tan(HFOV / 2)
 NEAR = 0.01
+PRESS_HEIGHT = 0.014                            # fingertips this low (m) count as a try at pressing
 
 COLORS = {"red": (200, 40, 40), "blue": (40, 80, 200), "green": (40, 150, 70), "yellow": (230, 200, 40),
           "black": (30, 30, 30), "white": (235, 235, 235), "orange": (230, 120, 30), "pcb": (20, 110, 60),
@@ -152,6 +157,8 @@ class Scene:
         self.held: dict | None = None           # {"name", "offset"} while a block is in the gripper
         self.regrasp_needs_open = False         # after a slip, the gripper must open before it can grasp again
         self.version = 0                        # bumps when anything visible changes
+        self.press_tries: list[tuple] = []      # (x, y) of each time the fingertips came down to pressing height
+        self._low = False
 
     @classmethod
     def from_spec(cls, spec) -> "Scene":
@@ -201,6 +208,10 @@ class Scene:
         """Update presses and the held block after the arm moved to `joints` (already free of collisions)."""
         frames = forward(joints)
         tips = finger_points(frames["link6"], gripper) + [frames["grasp"].t]
+        low = [p for p in tips[:2] if p[2] < PRESS_HEIGHT]
+        if low and not self._low:
+            self.press_tries.append((sum(p[0] for p in low) / len(low), sum(p[1] for p in low) / len(low)))
+        self._low = bool(low)
         for obj in self.objects:
             if obj["kind"] == "button":
                 inside = any(self._inside(p, obj) for p in tips)
@@ -231,6 +242,15 @@ class Scene:
             obj["xyz"] = [center[0], center[1], center[2] - obj["size"][2] / 2]
             self.version += 1
 
+    def press_spots(self, gap: float = 0.004) -> int:
+        """How many different places the fingertips came down, at least `gap` metres apart: whether a press was
+        ever placed differently, whatever the button did."""
+        spots: list[tuple] = []
+        for x, y in self.press_tries:
+            if all(math.hypot(x - a, y - b) >= gap for a, b in spots):
+                spots.append((x, y))
+        return len(spots)
+
     def drop(self):
         """The held block slips out and falls to the table (it can be grasped again once the gripper opens)."""
         if self.held is not None:
@@ -247,9 +267,15 @@ class Scene:
         return max(command, 1.0 - (FINGER_BASE[1] * 2 - width) / 2 / FINGER_TRAVEL)
 
     def on_press(self, button: dict):
-        """A dev board's reset button reboots it: the status LED blinks and the display counts boots."""
+        """A dev board's reset button reboots it: the status LED blinks and the display counts boots (or shows the
+        next boot code of its `sequence`)."""
+        if button.get("no_response"):
+            return
         for obj in self.objects:
-            if obj["kind"] == "display" and obj.get("counts_boots", True):
+            if obj["kind"] == "display" and obj.get("sequence"):
+                obj["boots"] = obj.get("boots", 0) + 1
+                obj["text"] = str(obj["sequence"][(obj["boots"] - 1) % len(obj["sequence"])])
+            elif obj["kind"] == "display" and obj.get("counts_boots", True):
                 text = str(obj.get("text", "0"))
                 obj["text"] = str(int(text) + 1) if text.isdigit() else "1"
             if obj["kind"] == "led" and obj["name"] != "pwr":
@@ -261,6 +287,14 @@ class Scene:
         return [obj["xyz"][0], obj["xyz"][1], obj["xyz"][2] + (size[2] / 2 if len(size) > 2 else 0.0)]
 
     # ---- the camera ----
+
+    def follow(self, camera: Pose):
+        """Put objects with `follow_camera: d` d metres in front of the camera, centred on its view."""
+        for obj in self.objects:
+            if obj.get("follow_camera"):
+                x, y, z = camera.point((0.0, 0.0, float(obj["follow_camera"])))
+                h = obj.get("size", [0.09, 0.18])[1]
+                obj["xyz"] = [x, y, max(0.0, z - h / 2)]
 
     @staticmethod
     def project(camera: Pose, point) -> tuple[float, float, float]:
@@ -288,6 +322,7 @@ class Scene:
 
         frames = forward(joints)
         camera = frames["camera"]
+        self.follow(camera)
         image = Image.new("RGB", (WIDTH, HEIGHT), (150, 150, 150))
         draw = ImageDraw.Draw(image)
         self._polygon(draw, camera, [(1.2, -1.5, 0), (1.2, 1.5, 0), (1.2, 1.5, 1.2), (1.2, -1.5, 1.2)], WALL)

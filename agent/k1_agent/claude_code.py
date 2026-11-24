@@ -30,6 +30,11 @@ from k1_agent.providers.base import Usage
 from k1_agent.runner import RunResult
 from k1_agent.trace import Trace
 
+
+def said_success(value) -> bool:
+    """The `success` of a done call, read from the raw call: a model can send the string "false", which is truthy."""
+    return value.strip().lower() == "true" if isinstance(value, str) else bool(value)
+
 AGENT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -76,7 +81,8 @@ class ClaudeCodeRunner:
 
     def __init__(self, client: K1Client, trace: Trace, url: str, config_path: str | None = None,
                  mcp_args: list[str] | None = None, model: str | None = None, command: str = "claude",
-                 use_api_key: bool = False, max_budget_usd: float | None = None, timeout: float = 900.0):
+                 use_api_key: bool = False, max_budget_usd: float | None = None, timeout: float = 900.0,
+                 effort: str | None = None):
         self.client = client
         self.trace = trace
         self.url = url
@@ -87,6 +93,7 @@ class ClaudeCodeRunner:
         self.use_api_key = use_api_key
         self.max_budget_usd = max_budget_usd
         self.timeout = timeout
+        self.effort = effort                    # low | medium | high | xhigh | max; None = the CLI's default
         self.usage: Usage | None = None
         self.cost_usd: float | None = None      # Claude Code's own estimate, at API prices
         self.turns = 0
@@ -112,6 +119,8 @@ class ClaudeCodeRunner:
                "--append-system-prompt", system_rules(), "--no-session-persistence"]
         if self.model:
             cmd += ["--model", self.model]
+        if self.effort:
+            cmd += ["--effort", self.effort]
         if self.max_budget_usd:
             cmd += ["--max-budget-usd", str(self.max_budget_usd)]
         return cmd
@@ -140,7 +149,7 @@ class ClaudeCodeRunner:
         arguments = arguments if isinstance(arguments, dict) else {}
         self.trace.log("tool_call", name=name, arguments=arguments)
         if name == "done":
-            self.outcome = (bool(arguments.get("success")), str(arguments.get("summary", "")))
+            self.outcome = (said_success(arguments.get("success")), str(arguments.get("summary", "")))
         elif name != "note":
             self.note(f"-> {name}({json.dumps(arguments)[:200]})")
 
@@ -165,6 +174,10 @@ class ClaudeCodeRunner:
             self.turns = event.get("num_turns") or 0
             self.trace.log("claude_code_result", subtype=event.get("subtype"), is_error=event.get("is_error"),
                            cost_usd=self.cost_usd, turns=self.turns, usage=self.usage.as_dict())
+            if event.get("is_error") and event.get("subtype") != "error_max_turns":
+                # the session didn't run the task (usage limit, a model the plan lacks...): an error, not a result
+                self.error = (event.get("result") or event.get("subtype") or "error")[:500]
+                return None
             return event.get("result") or ""
         return None
 

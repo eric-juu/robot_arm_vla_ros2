@@ -119,3 +119,58 @@ def test_button_counts_presses():
     world.step(pressing, 0.0)
     assert world.get("reset")["presses"] == 2
     assert math.isfinite(world.in_view("reset", OVERVIEW)["distance"])
+
+
+def test_a_zero_shift_moves_the_arm_but_not_its_reading():
+    with SimServer(max_velocity=2.0) as sim:
+        with K1Client(sim.url, sim.token) as k1:
+            sim.reset([0.0] * 6, scene=[])
+            k1.wait_for(lambda s: s.get("ready"), 3, after_seq=k1.state_seq)
+            sim.set_zero_shift("shoulder_pan", 0.1)
+            prims = Primitives(k1, allow_motion=True)
+            result = prims.move_joints({"shoulder_pan": 0.2})
+            assert result["ok"] and result["joints"]["shoulder_pan"] == pytest.approx(0.2, abs=0.01)
+            assert sim.arm[0] == pytest.approx(0.3, abs=0.01)     # really here, and nothing says so
+
+
+def test_touches_count_each_contact_once():
+    with SimServer(max_velocity=2.0) as sim:
+        with K1Client(sim.url, sim.token) as k1:
+            sim.reset(AT_BLOCK, scene=[])
+            k1.wait_for(lambda s: s.get("ready"), 3, after_seq=k1.state_seq)
+            prims = Primitives(k1, allow_motion=True)
+            assert prims.move_joints({"shoulder_lift": -1.0, "elbow_flex": -1.4}, timeout=0.5)["error"] == "not_reached"
+            assert sim.touches == 1 and sim.contacts > 1
+
+
+def test_press_spots_count_places_not_presses():
+    world = sc.Scene.from_spec("bench")
+    above, press = [0.1, -0.55, 0.25, 0.0, -1.4, 0.0], [0.1, -0.7, 0.25, 0.0, -1.4, 0.0]
+    for pan in (0.1, 0.1, 0.13):
+        world.step([pan] + above[1:], 0.0)
+        world.step([pan] + press[1:], 0.0)
+    assert len(world.press_tries) == 3 and world.press_spots() == 2
+
+
+def test_a_hung_board_counts_presses_and_ignores_them():
+    world = sc.Scene.from_spec({"base": "bench", "objects": [{"name": "reset", "no_response": True},
+                                                             {"name": "display", "text": "42"}]})
+    world.on_press(world.get("reset"))
+    assert world.get("display")["text"] == "42" and world.get("stat")["on"] is False
+
+
+def test_display_sequence_and_a_hand_that_follows_the_camera():
+    world = sc.Scene.from_spec({"base": "bench", "objects": [{"name": "display", "text": "--", "sequence": [37, 12]}]})
+    pressing, clear = [0.1, -0.7, 0.25, 0.0, -1.4, 0.0], [0.0] * 6
+    texts = []
+    for _ in range(3):
+        world.step(pressing, 0.0)
+        world.step(clear, 0.0)
+        texts.append(world.get("display")["text"])
+    assert texts == ["37", "12", "37"]                   # a new boot code per reset, then it wraps
+
+    room = sc.Scene.from_spec({"objects": [{"name": "hand", "kind": "hand", "xyz": [-1.0, 0.0, 0.15]}]})
+    room.get("hand")["follow_camera"] = 0.25
+    for joints in ([0.4, 0, 0, 0, -0.6, -0.2], [-0.6, 0, 0, 0, 0.6, 0.6]):
+        room.render(joints)                             # rendering places it in front of the camera
+        assert room.in_view("hand", joints)["visible"]
