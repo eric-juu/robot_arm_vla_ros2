@@ -2,7 +2,7 @@
 
 url: http://127.0.0.1:8080      # k1_web; or the https://….trycloudflare.com link to run the agent elsewhere
 
-provider: anthropic             # anthropic | openai | gemini | claude-code | codex
+provider: claude-code             # anthropic | openai | gemini | claude-code | codex
 models:
   anthropic: claude-opus-5-5
   openai: gpt-5.5

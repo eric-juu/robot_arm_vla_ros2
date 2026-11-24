@@ -68,7 +68,7 @@ class K1WebNode(Node):
 
         self.host = self.declare_parameter("host", "127.0.0.1").value
         self.port = self.declare_parameter("port", 8080).value
-        self.control_rate_hz = self.declare_parameter("control_rate_hz", 50.0).value
+        self.control_rate_hz = self.declare_parameter("control_rate_hz", 20.0).value
         self.state_rate_hz = self.declare_parameter("state_rate_hz", 20.0).value
         max_joint_velocity = self.declare_parameter("max_joint_velocity", 0.5).value
         limits_min = self.declare_parameter("joint_limits_min", [-1.0] * N_ARM_JOINTS).value

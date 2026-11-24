@@ -29,6 +29,8 @@ from std_srvs.srv import SetBool
 
 from unitree_k1_sdk.k1 import JOINT_NAMES, UnitreeK1Robot, gripper_finger_position
 
+from k1_driver_py.throttle import CommandThrottle
+
 
 N_ARM_JOINTS = 6        # the first 6 entries of JOINT_NAMES; the 7th is the gripper
 # joint names in k1_description's URDF, in the SDK's order
@@ -36,6 +38,7 @@ URDF_JOINT_NAMES = ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6", 
 # late subscribers (k1_web, a restarted script) get the last value
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 MAX_DURATION_MS = 32767  # the move duration is sent as a signed 16 bit integer
+THROTTLE_POLL_SEC = 0.005  # how often a held arm command is checked for sending
 
 
 class K1DriverNode(Node):
@@ -47,6 +50,7 @@ class K1DriverNode(Node):
         self.baudrate = self.declare_parameter("baudrate", 1_000_000).value
         self.publish_rate_hz = self.declare_parameter("publish_rate_hz", 50.0).value
         self.command_duration_ms = self.declare_parameter("command_duration_ms", 0).value
+        self.min_command_interval_ms = self.declare_parameter("min_command_interval_ms", 50).value
         self.state_timeout_sec = self.declare_parameter("state_timeout_sec", 1.0).value
         self.enable_on_start = self.declare_parameter("enable_on_start", False).value
         self.disable_on_shutdown = self.declare_parameter("disable_on_shutdown", False).value
@@ -56,6 +60,8 @@ class K1DriverNode(Node):
             raise ValueError(f"publish_rate_hz must be positive, got {self.publish_rate_hz}")
         if not 0 <= self.command_duration_ms <= MAX_DURATION_MS:
             raise ValueError(f"command_duration_ms must be in [0, {MAX_DURATION_MS}], got {self.command_duration_ms}")
+        if self.min_command_interval_ms < 0:
+            raise ValueError(f"min_command_interval_ms must be >= 0, got {self.min_command_interval_ms}")
         if len(self.joint_names) != len(JOINT_NAMES):
             raise ValueError(f"joint_names needs {len(JOINT_NAMES)} names, got {self.joint_names}")
 
@@ -71,10 +77,13 @@ class K1DriverNode(Node):
             self.get_logger().info("motors enabled")
         self.enabled_pub.publish(Bool(data=self.arm.is_enabled))
 
+        # the board misbehaves when arm targets come too fast (see throttle.py), so cap the rate whoever publishes
+        self.arm_throttle = CommandThrottle(self.min_command_interval_ms / 1000.0)
         self.create_subscription(Float64MultiArray, "joint_position_command", self.on_joint_position_command, 10)
         self.create_subscription(Float64, "gripper_command", self.on_gripper_command, 10)
         self.create_service(SetBool, "enable", self.on_enable)
         self.create_timer(1.0 / self.publish_rate_hz, self.publish_joint_states)
+        self.create_timer(THROTTLE_POLL_SEC, self.send_held_arm_command)
 
     def publish_joint_states(self):
         timestamp = self.arm.joint_position_timestamp
@@ -106,10 +115,25 @@ class K1DriverNode(Node):
             return
 
         try:
-            # sends only the 6 arm joints; step() would also re-send the gripper
-            self.arm._send_arm_all_server_time(self.command_duration_ms, *positions)
+            for p in positions:     # reject out-of-range values now, not when a held command is sent
+                struct.pack("<h", self.arm._rad_to_degree_int(p))
         except struct.error:
             self.get_logger().error(f"joint_position_command values out of range: {positions}")
+            return
+
+        positions = self.arm_throttle.submit(positions)
+        if positions is not None:
+            self.send_arm_command(positions)
+
+    def send_held_arm_command(self):
+        positions = self.arm_throttle.poll()
+        if positions is not None:
+            self.send_arm_command(positions)
+
+    def send_arm_command(self, positions):
+        try:
+            # sends only the 6 arm joints; step() would also re-send the gripper
+            self.arm._send_arm_all_server_time(self.command_duration_ms, *positions)
         except serial.SerialException as e:
             self.get_logger().error(f"failed to send joint command: {e}")
 
@@ -130,6 +154,7 @@ class K1DriverNode(Node):
             if request.data:
                 self.arm.enable()
             else:
+                self.arm_throttle.clear()   # a held target must not go out after the release
                 self.arm.disable()
         except serial.SerialException as e:
             response.success = False
