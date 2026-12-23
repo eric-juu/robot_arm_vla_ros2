@@ -1,5 +1,6 @@
 import math
 import os
+import time
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -9,7 +10,7 @@ pytest.importorskip("PIL")
 from k1_agent import scene as sc  # noqa: E402
 from k1_agent.client import K1Client  # noqa: E402
 from k1_agent.primitives import Primitives  # noqa: E402
-from k1_agent.sim import SimServer  # noqa: E402
+from k1_agent.sim import PHOTO_POSES, SimServer  # noqa: E402
 
 URDF = os.path.join(os.path.dirname(__file__), "..", "..", "ros2", "k1_description", "urdf", "k1_standalone.urdf")
 OVERVIEW = [0.0, 0.2, -0.4, 0.0, -1.3, 0.0]
@@ -174,3 +175,56 @@ def test_display_sequence_and_a_hand_that_follows_the_camera():
     for joints in ([0.4, 0, 0, 0, -0.6, -0.2], [-0.6, 0, 0, 0, 0.6, 0.6]):
         room.render(joints)                             # rendering places it in front of the camera
         assert room.in_view("hand", joints)["visible"]
+
+
+def finger_gap(jpeg):
+    """Pixels between the two fingers, along a row of the picture that crosses both near their tips."""
+    import io
+
+    from PIL import Image
+    image = Image.open(io.BytesIO(jpeg)).convert("L")
+    dark = [x for x in range(image.width) if image.getpixel((x, 290)) < 65]
+    return max((b - a for a, b in zip(dark, dark[1:])), default=0)
+
+
+def test_the_photo_wrist_shows_how_open_the_gripper_is():
+    above = PHOTO_POSES["above_a"]["joints"]
+    gaps = [finger_gap(sc.Scene([], sc.PHOTO_WRIST).render(above, g)) for g in (0.0, 0.25, 0.5, 0.75, 1.0)]
+    assert gaps[0] < 10 and all(b > a + 30 for a, b in zip(gaps, gaps[1:]))
+    assert sc.Scene([]).render(above, 0.0) == sc.Scene([]).render(above, 1.0)     # the URDF's camera can't see it
+
+
+def test_photo_wrist_picks_the_red_block_and_presses_reset_from_its_poses():
+    with SimServer(scene="tabletop", max_velocity=2.0, wrist=sc.PHOTO_WRIST, poses=PHOTO_POSES) as sim:
+        with K1Client(sim.url, sim.token) as k1:
+            prims = Primitives(k1, allow_motion=True)
+
+            def start(pose, **kwargs):
+                sim.reset(PHOTO_POSES[pose]["joints"], **kwargs)
+                k1.wait_for(lambda s: s.get("ready"), 3, after_seq=k1.state_seq)
+
+            start("overview")
+            assert prims.go_pose("above_a")["ok"] and prims.go_pose("at_a")["ok"] and sim.contacts == 0
+            prims.set_gripper(0.0)
+            assert sim.scene.held["name"] == "red_block"
+            holding = finger_gap(k1.snapshot())
+            assert prims.go_pose("above_a")["ok"] and sim.scene.get("red_block")["xyz"][2] > 0.05
+            prims.set_gripper(1.0)
+            assert sim.scene.held is None and sim.scene.get("red_block")["xyz"][2] == 0.0
+            prims.set_gripper(0.0)              # nothing there this time: the picture shows them closing further
+            assert sim.scene.held is None and finger_gap(k1.snapshot()) < holding - 50
+
+            start("bench_above", scene="bench", gripper=0.0)
+            assert prims.go_pose("bench_press")["ok"] and sim.scene.get("reset")["presses"] == 1
+
+
+def test_the_page_simulator_serves_the_real_page_and_keeps_the_video_going():
+    with SimServer(scene="tabletop", page=True, token="sim") as sim:
+        import urllib.request
+        assert b"K1 Arm" in urllib.request.urlopen(sim.url + "/").read()
+        first = sim.controller.latest_image()
+        time.sleep(0.25)
+        second = sim.controller.latest_image()
+        assert second[0] > first[0] and second[1] == first[1]     # nothing moved, and there is still a next frame
+        with pytest.raises(ValueError, match="not available"):
+            SimServer(port=sim.port)

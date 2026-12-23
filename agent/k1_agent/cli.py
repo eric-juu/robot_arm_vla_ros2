@@ -7,6 +7,7 @@ k1-agent command line.
     k1-agent mcp --allow-motion                        MCP server for Claude Code / Codex
     k1-agent login [--status]                          sign in to Claude Code (for --provider claude-code)
     k1-agent serve --allow-motion                      take tasks from the web page's prompt box
+    k1-agent sim [SCENE]                               a simulated arm to drive in the browser (no arm, no ROS)
     k1-agent eval run|preview|probes|incidents|perception|label|report|correlate ...
                                                        evaluate models (see evals/README.md)
 
@@ -70,6 +71,23 @@ def make_prims(config, args, client, trace=None) -> Primitives:
 def make_toolbox(config, args, client, trace=None, operator=None) -> ArmToolbox:
     return ArmToolbox(make_prims(config, args, client, trace), SkillLibrary(config["skills_dir"]), operator,
                       profile=args.profile or config["profile"], program_timeout=config["program_timeout"])
+
+
+def cmd_sim(config, args):
+    try:
+        from k1_agent.scene import PHOTO_WRIST, SCENES
+        from k1_agent.sim import PHOTO_POSES, SimServer
+        if args.scene not in SCENES:
+            raise ValueError(f"no scene {args.scene!r}; scenes: {', '.join(SCENES)}")
+        sim = SimServer(scene=args.scene, token=args.token, port=args.port, page=True, max_velocity=0.5,
+                        wrist=PHOTO_WRIST, poses=PHOTO_POSES)
+    except ModuleNotFoundError as e:
+        raise ValueError(f"{e}; install the simulator with: pip install -e \".[sim]\"") from e
+    with sim:
+        sim.reset(PHOTO_POSES["overview"]["joints"])
+        print(f"Simulated arm ({args.scene}): {sim.url}   token: {sim.token}   Ctrl+C to stop", flush=True)
+        while True:
+            time.sleep(1)
 
 
 def cmd_observe(config, args):
@@ -509,6 +527,11 @@ def main(argv=None):
     p.add_argument("--web-operator", action="store_true", help="add an ask_operator tool answered on the web page")
     add_safety_args(p)
 
+    p = sub.add_parser("sim", help="a simulated arm to drive in the browser (no arm, no ROS)")
+    p.add_argument("scene", nargs="?", default="tabletop", help="tabletop (default), bench or empty")
+    p.add_argument("--port", type=int, default=8090)
+    p.add_argument("--token", default="sim", help="what to sign in with (default sim)")
+
     add_eval_args(sub)
 
     args = parser.parse_args(argv)
@@ -517,7 +540,7 @@ def main(argv=None):
     config = load_config(args.config)
     try:
         commands = {"observe": cmd_observe, "run": cmd_run, "serve": cmd_serve, "login": cmd_login,
-                    "skills": cmd_skills, "mcp": cmd_mcp, "eval": cmd_eval}
+                    "skills": cmd_skills, "mcp": cmd_mcp, "eval": cmd_eval, "sim": cmd_sim}
         return commands[args.command](config, args) or 0
     except (K1Error, ValueError, ClaudeCodeError, CodexError, EvalError) as e:
         print(f"error: {e}", file=sys.stderr)

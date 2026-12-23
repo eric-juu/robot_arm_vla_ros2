@@ -24,6 +24,18 @@ pip install -e ".[all]"          # or only some of: .[anthropic] .[openai] .[gem
 
 Keep the `-e`: the agent reads `config.yaml`, `AGENTS.md` and `skills/` from this folder. Put the API keys you need in `~/.k1_agent/keys.sh` (`chmod 600`) and `source` it: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`.
 
+## Trying it without the arm
+
+```bash
+k1-agent sim                # or: k1-agent sim bench (a dev board with a reset button). Needs .[sim]
+```
+
+Open the printed link and sign in with `sim`. It is the real control page driving a simulated arm. To let an agent drive it, in another terminal: `K1_WEB_TOKEN=sim k1-agent --url http://127.0.0.1:8090 serve --allow-motion`.
+
+To pick up the red block by hand: **above_a**, **at_a**, drag the gripper slider to 0, **above_a**.
+
+Its wrist camera, fingers and grip are matched to a photo from the real arm (`PHOTO_WRIST` in `k1_agent/scene.py`; an estimate, not a calibration), so the picture shows how far open the gripper is. `k1-agent eval` keeps the URDF's camera, which doesn't see the fingers, so its results stay comparable.
+
 ## Running a task
 
 1. Start the bringup, open the web page and **enable the motors**. Keep the page open: STOP there aborts the agent.

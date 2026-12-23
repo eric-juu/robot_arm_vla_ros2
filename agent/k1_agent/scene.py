@@ -30,6 +30,7 @@ still match), so the agent doesn't need the ROS workspace.
 import copy
 import io
 import math
+from dataclasses import dataclass
 
 import yaml
 
@@ -44,14 +45,34 @@ GRASP_OFFSET = (0.0557, 0.0, 0.0)               # link6 -> link_grasping_frame
 CAMERA_OFFSET = (0.05, 0.0, 0.05825)            # link6 -> usb_cam_link (an optical frame: z forward, x right)
 CAMERA_RPY = (-1.57, 0.0, -1.57)
 FINGER_BASE = (0.0695, 0.033, 0.0)              # link6 -> link_gripper_left (right: y mirrored)
-FINGER_LENGTH = 0.032
 FINGER_TRAVEL = 0.034                           # per finger, open (0) to closed
 
 WIDTH, HEIGHT = 640, 480
-HFOV = math.radians(70.0)
-FOCAL = (WIDTH / 2) / math.tan(HFOV / 2)
 NEAR = 0.01
 PRESS_HEIGHT = 0.014                            # fingertips this low (m) count as a try at pressing
+
+
+@dataclass(frozen=True)
+class Wrist:
+    """Where the camera sits on link6 and how the gripper reaches. The defaults are the URDF's frames, which every
+    evaluation uses: that camera looks ahead over the fingers and never sees them."""
+    camera_offset: tuple = CAMERA_OFFSET
+    camera_tilt: float = 0.0                    # radians the camera is turned down towards the fingers
+    hfov: float = math.radians(70.0)
+    finger_length: float = 0.032
+    grasp_offset: tuple = GRASP_OFFSET          # link6 -> the point a held block is gripped at
+
+    @property
+    def focal(self) -> float:
+        return (WIDTH / 2) / math.tan(self.hfov / 2)
+
+
+URDF_WRIST = Wrist()
+# The real arm's view: the camera is fitted by eye and least squares to one low-resolution photo of the open gripper
+# (an estimate, not a calibration). The fingers have the length of the URDF's meshes and hold a block between them;
+# the URDF's grasping frame is inside the palm.
+PHOTO_WRIST = Wrist(camera_offset=(0.015, 0.0, 0.080), camera_tilt=0.59, hfov=math.radians(71.0),
+                    finger_length=0.0505, grasp_offset=(0.100, 0.0, 0.0))
 
 COLORS = {"red": (200, 40, 40), "blue": (40, 80, 200), "green": (40, 150, 70), "yellow": (230, 200, 40),
           "black": (30, 30, 30), "white": (235, 235, 235), "orange": (230, 120, 30), "pcb": (20, 110, 60),
@@ -119,26 +140,27 @@ class Pose:
         return [a + b for a, b in zip(self.t, apply(self.r, v))]
 
 
-def forward(joints) -> dict:
+def forward(joints, wrist: Wrist = URDF_WRIST) -> dict:
     """World poses of link6, the grasping frame, the camera and the fingertips for 6 joint angles."""
     pose = Pose()
     for (xyz, axis), angle in zip(CHAIN, joints):
         pose = pose * Pose(t=xyz) * Pose(axis_angle(axis, angle))
-    return {"link6": pose, "grasp": pose * Pose(t=GRASP_OFFSET), "camera": pose * Pose(rpy(*CAMERA_RPY), CAMERA_OFFSET)}
+    camera = pose * Pose(rpy(*CAMERA_RPY), wrist.camera_offset) * Pose(axis_angle((1, 0, 0), -wrist.camera_tilt))
+    return {"link6": pose, "grasp": pose * Pose(t=wrist.grasp_offset), "camera": camera}
 
 
-def finger_points(link6: Pose, gripper: float) -> list[list[float]]:
+def finger_points(link6: Pose, gripper: float, wrist: Wrist = URDF_WRIST) -> list[list[float]]:
     """Inner fingertip points (left, right) for a gripper opening 1.0 (open) .. 0.0 (closed)."""
     inward = FINGER_TRAVEL * (1.0 - min(max(gripper, 0.0), 1.0))
-    tip_x = FINGER_BASE[0] + FINGER_LENGTH
+    tip_x = FINGER_BASE[0] + wrist.finger_length
     return [link6.point((tip_x, FINGER_BASE[1] - inward, 0.0)), link6.point((tip_x, -FINGER_BASE[1] + inward, 0.0))]
 
 
-def contact_points(joints, gripper: float) -> list[list[float]]:
+def contact_points(joints, gripper: float, wrist: Wrist = URDF_WRIST) -> list[list[float]]:
     """Points that must stay out of the table and solid objects: the fingertips, the wrist and the gripper body
     (not the space between the fingers, where a grasped block goes)."""
     link6 = forward(joints)["link6"]
-    return finger_points(link6, gripper) + [link6.t, link6.point((0.0, 0.0, -0.025)),
+    return finger_points(link6, gripper, wrist) + [link6.t, link6.point((0.0, 0.0, -0.025)),
                                             link6.point((FINGER_BASE[0], 0.0, -0.012))]
 
 
@@ -146,7 +168,8 @@ def contact_points(joints, gripper: float) -> list[list[float]]:
 
 class Scene:
 
-    def __init__(self, objects: list[dict]):
+    def __init__(self, objects: list[dict], wrist: Wrist = URDF_WRIST):
+        self.wrist = wrist
         self.objects = []
         for spec in objects:
             obj = copy.deepcopy(spec)
@@ -161,10 +184,10 @@ class Scene:
         self._low = False
 
     @classmethod
-    def from_spec(cls, spec) -> "Scene":
+    def from_spec(cls, spec, wrist: Wrist = URDF_WRIST) -> "Scene":
         """A preset name, a list of objects, or {"base": preset, "objects": [...]} (objects replace by name)."""
         if spec is None:
-            return cls([])
+            return cls([], wrist)
         if isinstance(spec, str):
             spec = {"base": spec}
         if isinstance(spec, list):
@@ -172,7 +195,7 @@ class Scene:
         objects = {o["name"]: o for o in copy.deepcopy(SCENES[spec.get("base", "empty")])}
         for o in spec.get("objects") or []:
             objects[o["name"]] = {**objects.get(o["name"], {}), **o}
-        return cls([o for o in objects.values() if not o.get("remove")])
+        return cls([o for o in objects.values() if not o.get("remove")], wrist)
 
     def get(self, name: str) -> dict:
         for obj in self.objects:
@@ -191,7 +214,7 @@ class Scene:
 
     def collides(self, joints, gripper: float) -> bool:
         """Would this pose push the gripper into the table or a solid object?"""
-        for p in contact_points(joints, gripper):
+        for p in contact_points(joints, gripper, self.wrist):
             if p[2] < 0.002:
                 return True
             for obj in self.objects:
@@ -206,8 +229,8 @@ class Scene:
 
     def step(self, joints, gripper: float):
         """Update presses and the held block after the arm moved to `joints` (already free of collisions)."""
-        frames = forward(joints)
-        tips = finger_points(frames["link6"], gripper) + [frames["grasp"].t]
+        frames = forward(joints, self.wrist)
+        tips = finger_points(frames["link6"], gripper, self.wrist) + [frames["grasp"].t]
         low = [p for p in tips[:2] if p[2] < PRESS_HEIGHT]
         if low and not self._low:
             self.press_tries.append((sum(p[0] for p in low) / len(low), sum(p[1] for p in low) / len(low)))
@@ -296,18 +319,18 @@ class Scene:
                 h = obj.get("size", [0.09, 0.18])[1]
                 obj["xyz"] = [x, y, max(0.0, z - h / 2)]
 
-    @staticmethod
-    def project(camera: Pose, point) -> tuple[float, float, float]:
+    def project(self, camera: Pose, point) -> tuple[float, float, float]:
         local = apply(transpose(camera.r), [a - b for a, b in zip(point, camera.t)])
         z = local[2]
         if z <= NEAR:
             return float("nan"), float("nan"), z
-        return FOCAL * local[0] / z + WIDTH / 2, FOCAL * local[1] / z + HEIGHT / 2, z
+        focal = self.wrist.focal
+        return focal * local[0] / z + WIDTH / 2, focal * local[1] / z + HEIGHT / 2, z
 
     def in_view(self, name: str, joints) -> dict:
         """Where an object's centre lands in the image: {visible, u, v, region (3x3 grid name), distance}."""
         obj = self.get(name)
-        u, v, z = self.project(forward(joints)["camera"], self.center(obj))
+        u, v, z = self.project(forward(joints, self.wrist)["camera"], self.center(obj))
         visible = z > NEAR and 0 <= u < WIDTH and 0 <= v < HEIGHT
         region = None
         if visible:
@@ -320,7 +343,7 @@ class Scene:
     def render(self, joints, gripper: float = 1.0, quality: int = 80) -> bytes:
         from PIL import Image, ImageDraw
 
-        frames = forward(joints)
+        frames = forward(joints, self.wrist)
         camera = frames["camera"]
         self.follow(camera)
         image = Image.new("RGB", (WIDTH, HEIGHT), (150, 150, 150))
@@ -335,7 +358,7 @@ class Scene:
         order = sorted(self.objects, key=lambda o: -self._depth(camera, o))
         for obj in order:
             getattr(self, f"_draw_{obj['kind']}")(image, draw, camera, obj)
-        self._draw_fingers(draw, frames["link6"], camera, gripper)
+        self._draw_gripper(draw, frames["link6"], camera, gripper)
         out = io.BytesIO()
         image.save(out, format="JPEG", quality=quality)
         return out.getvalue()
@@ -357,7 +380,8 @@ class Scene:
             if a_in != b_in:
                 t = (NEAR - a[2]) / (b[2] - a[2])
                 out.append([a[k] + t * (b[k] - a[k]) for k in range(3)])
-        return [(FOCAL * p[0] / p[2] + WIDTH / 2, FOCAL * p[1] / p[2] + HEIGHT / 2) for p in out]
+        focal = self.wrist.focal
+        return [(focal * p[0] / p[2] + WIDTH / 2, focal * p[1] / p[2] + HEIGHT / 2) for p in out]
 
     def _polygon(self, draw, camera, points, color, outline=None):
         pts = self._clip(camera, points)
@@ -458,15 +482,26 @@ class Scene:
         corners = [(x, y + w / 2, z + h), (x, y - w / 2, z + h), (x, y - w / 2, z), (x, y + w / 2, z)]
         self._textured(image, camera, corners, hand_texture())
 
-    def _draw_fingers(self, draw, link6: Pose, camera, gripper):
+    def _draw_gripper(self, draw, link6: Pose, camera, gripper):
+        """The palm and the two fingers, simplified from the meshes in k1_description. Nothing in front of the
+        camera is nearer, so they go on top of everything else."""
+        base, tip, z = FINGER_BASE[0], FINGER_BASE[0] + self.wrist.finger_length, 0.0136
+
+        def face(points, color):
+            self._polygon(draw, camera, [link6.point(p) for p in points], color)
+
         inward = FINGER_TRAVEL * (1.0 - min(max(gripper, 0.0), 1.0))
-        for side in (1, -1):
-            y0 = side * (FINGER_BASE[1] - inward)
-            for dz, shade in ((0.006, 1.0), (-0.006, 0.8)):
-                pts = [link6.point((FINGER_BASE[0], y0, dz)), link6.point((FINGER_BASE[0] + FINGER_LENGTH, y0, dz)),
-                       link6.point((FINGER_BASE[0] + FINGER_LENGTH, y0 - side * 0.006, dz)),
-                       link6.point((FINGER_BASE[0], y0 - side * 0.006, dz))]
-                self._polygon(draw, camera, pts, [70 * shade, 70 * shade, 75 * shade])
+        fingers = [(side, side * (FINGER_BASE[1] - inward)) for side in (1, -1)]
+        for side, y in fingers:         # y: the gripping surface; the finger's thickness is outside it
+            outer = [(tip, y + side * 0.005, -z), (tip - 0.028, y + side * 0.013, -z), (base, y + side * 0.013, -z)]
+            face([(base, y, -z), (tip, y, -z), *outer], (30, 30, 33))
+            face([(base, y, -z), (tip, y, -z), (tip, y, z), (base, y, z)], (48, 48, 52))
+        face([(0.045, -0.055, 0.0075), (0.077, -0.055, 0.0075), (0.077, 0.055, 0.0075), (0.045, 0.055, 0.0075)],
+             (26, 26, 29))
+        face([(0.0, -0.058, 0.035), (0.045, -0.058, 0.035), (0.045, 0.058, 0.035), (0.0, 0.058, 0.035)], (36, 36, 40))
+        for side, y in fingers:
+            face([(base, y, z), (tip, y, z), (tip, y + side * 0.005, z), (tip - 0.028, y + side * 0.013, z),
+                  (base, y + side * 0.013, z)], (38, 38, 42))
 
 
 # ---------------- textures and geometry helpers ----------------

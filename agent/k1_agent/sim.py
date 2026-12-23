@@ -21,6 +21,7 @@ import base64
 import os
 import random
 import secrets
+import shutil
 import socket
 import sys
 import threading
@@ -41,6 +42,13 @@ SIM_POSES = {"zero": {"joints": [0.0] * 6},
 # wide enough to look straight down at the table, inside the URDF's ranges.
 SIM_LIMITS = ([-1.0, -1.0, -1.4, -1.5, -1.6, -1.5], [1.0, 1.0, 1.4, 1.5, 1.6, 1.5])
 FINGER_TRAVEL_M = 0.034
+# `k1-agent sim`, whose gripper is scene.PHOTO_WRIST: longer fingers, so the poses near the table are its own.
+# "above_a" and "at_a" have the gripper pointing straight down at the tape mark A, where the red block starts.
+PHOTO_POSES = {**SIM_POSES, "overview": {"joints": [0.0, 0.1, 0.1, 0.0, -1.35, 0.0]},
+               "above_a": {"joints": [0.0, -0.321, 0.183, 0.0, -1.434, 0.0]},
+               "at_a": {"joints": [0.0, -0.459, -0.066, 0.0, -1.047, 0.0]},
+               "bench_above": {"joints": [0.122, -0.298, 0.028, 0.0, -1.301, 0.0], "gripper": 0.0},
+               "bench_press": {"joints": [0.122, -0.407, -0.123, 0.0, -1.04, 0.0], "gripper": 0.0}}
 SIM_FRAME = base64.b64decode(
     "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxO"
     "UlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09P"
@@ -79,14 +87,25 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def check_port(port: int) -> int:
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError as e:
+            raise ValueError(f"port {port} is not available; is another simulator running? ({e})") from e
+    return port
+
+
 class SimServer:
 
     def __init__(self, limits=SIM_LIMITS, max_velocity: float = 1.0, poses: dict | None = None,
                  token: str | None = None, workdir: str | None = None, agent_policy: dict | None = None,
-                 scene=None):
+                 scene=None, wrist=None, port: int | None = None, page: bool = False):
         """`limits`: a number (+- for every joint) or (mins, maxs). `agent_policy`: k1_web's AgentPolicy fields
         (allow_enable, free_motion, limits_min/max, max_velocity), the defaults being the real server's; the
-        policy object stays reachable as `self.agent_policy`. `scene`: a k1_agent.scene spec, or None."""
+        policy object stays reachable as `self.agent_policy`. `scene`: a k1_agent.scene spec, or None.
+        `wrist`: a k1_agent.scene.Wrist, default the URDF's. `port`: default any free one. `page`: serve the real control page, for a person
+        in a browser (tests and evaluations only need the API)."""
         import_k1_web()
         import tempfile
 
@@ -103,7 +122,9 @@ class SimServer:
             """Renders the wrist camera when someone asks for a frame, so a snapshot always shows the current pose."""
 
             def latest_image(self):
-                return sim.frame()
+                seq, jpeg = sim.frame()
+                # browsers show a video frame once the next one arrives, so keep sending while the arm is still
+                return (int(time.monotonic() * 10) if page else seq), jpeg
 
         self.token = token or secrets.token_hex(16)
         self._tmp = None if workdir else tempfile.TemporaryDirectory(prefix="k1sim-")
@@ -111,6 +132,9 @@ class SimServer:
         static = os.path.join(workdir, "static")
         os.makedirs(static, exist_ok=True)
         for name in ["index.html", "login.html", "app.js", "style.css"]:
+            if page:
+                shutil.copy(os.path.join(K1_WEB_DIR, "static", name), static)
+                continue
             with open(os.path.join(static, name), "w") as f:
                 f.write(name)
         poses_file = os.path.join(workdir, "poses.yaml")
@@ -126,6 +150,7 @@ class SimServer:
         self._lock = threading.Lock()
         self._render_lock = threading.Lock()
         self.scene_spec = scene
+        self.wrist = wrist
         self.scene = None
         self.contacts = 0                       # poses refused because the gripper would have hit something
         self.touches = 0                        # separate times it ran into something (contacts counts every tick)
@@ -141,7 +166,7 @@ class SimServer:
         self.agent_policy = AgentPolicy(**(agent_policy or {}))
         app = create_app(self.controller, self.poses, enable_fn,
                          WebConfig(self.token, static, state_rate_hz=50.0, agent_policy=self.agent_policy))
-        self.port = free_port()
+        self.port = free_port() if port is None else check_port(port)
         self.url = f"http://127.0.0.1:{self.port}"
         self._server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning"))
         self._running = False
@@ -204,16 +229,20 @@ class SimServer:
             arm[i] -= shift
         if self._noise:
             arm = [p + self._rng.gauss(0.0, self._noise) for p in arm]
+        # like the real driver: the finger position in metres, 0 open .. -0.034 closed
+        return arm + [-FINGER_TRAVEL_M * (1.0 - self._opening())]
+
+    def _opening(self) -> float:
+        """How far open the fingers really are, 1 open .. 0 closed: a held block or a stall stops them early."""
         stop = self.scene.gripper_stop(self.gripper) if self.scene is not None else self.gripper
         if self._gripper_stall is not None:
             stop = max(stop, self._gripper_stall)
-        # like the real driver: the finger position in metres, 0 open .. -0.034 closed
-        return arm + [-FINGER_TRAVEL_M * (1.0 - min(max(stop, 0.0), 1.0))]
+        return min(max(stop, 0.0), 1.0)
 
     def reset(self, joints=None, gripper: float = 1.0, enabled: bool = True, scene=None):
         """Put the arm in a pose (motors enabled, nothing blocked, no faults), rebuild the scene (`scene`, or the
         one given at construction) and let the controller reseed from the pose."""
-        from k1_agent.scene import Scene
+        from k1_agent.scene import URDF_WRIST, Scene
 
         spec = scene if scene is not None else self.scene_spec
         with self._lock:
@@ -222,7 +251,7 @@ class SimServer:
             self.blocked = {}
             self.contacts = self.touches = 0
             self._touching = False
-            self.scene = Scene.from_spec(spec) if spec is not None else None
+            self.scene = Scene.from_spec(spec, self.wrist or URDF_WRIST) if spec is not None else None
             self._frame_key = None
             self._clear_faults()
         time.sleep(0.1)                                 # a fresh joint state at the new pose
@@ -241,8 +270,8 @@ class SimServer:
         if self.scene is None:
             return self._frame
         with self._lock:
-            key = (tuple(round(p, 4) for p in self.arm), round(self.gripper, 3), self.scene.version)
-            arm, gripper, scene = list(self.arm), self.gripper, self.scene
+            arm, gripper, scene = list(self.arm), self._opening(), self.scene
+            key = (tuple(round(p, 4) for p in arm), round(gripper, 3), scene.version)
         with self._render_lock:
             if key != self._frame_key:
                 self._frame = (self._frame[0] + 1, scene.render(arm, gripper))
