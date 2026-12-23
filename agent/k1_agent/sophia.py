@@ -1,0 +1,221 @@
+"""
+The Sophia Lake (https://github.com/ucb-bar/Sophia-Lake) for the physics simulator: UC Berkeley's 100 x 55 mm bring-up
+carrier board, as it sits on our bench: laid out as in rev. C1, in its printed case, with an Albatross chip card and its cables.
+
+Coordinates are the board's own, in mm: x along the long edge from the USB side, y towards the edge with the headers.
+
+Measured: the outline, and the centre of every button, LED and connector (the C1 pick-and-place file; they line up with
+a photo of our board). The surface is that photo. Estimated from it: how far parts reach. Guessed: heights, and the
+whole behaviour of the LEDs, which depends on the software in the FPGA and the chip:
+
+    at the start    the card's three power LEDs and one red FPGA LED are on, the chip isn't running (as photographed)
+    rst             the chip reboots: SoC LEDs off, all on for a moment, then one green
+    fpga_rst        the FPGA LEDs go off, then the red one comes back
+    sw1 .. sw4      toggle one SoC LED each while the chip runs;  sw8, sw9: one FPGA LED each
+
+The buttons (Omron B3U-1000P) take 1.5 N. They travel a fraction of a millimetre, so they don't move here: a button
+is pressed when the force on its plunger passes 1.5 N, and released once it has been below 0.5 N for 30 ms.
+"""
+import math
+import os
+
+import mujoco
+import numpy as np
+
+PHOTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "sophia_lake.jpg")
+PHOTO_X, PHOTO_Y, PHOTO_SCALE = (-25.0, 110.0), (-8.0, 72.0), 10       # the part of the plane it shows, px per mm
+SIZE = (100.0, 55.0)
+SURFACE = 12.0                      # the board's top above the table
+BUTTONS = {"sw1": (60.706, 46.5), "sw2": (65.405, 46.5), "sw3": (70.104, 46.5), "sw4": (74.93, 46.5),
+           "fpga_rst": (76.0603, 42.037), "rst": (7.239, 37.719), "sw8": (83.693, 45.72), "sw9": (87.884, 45.72)}
+TURNED = ("sw8", "sw9")             # the buttons whose long side runs along y
+BUTTON_TOP = 1.6
+PLUNGER_RADIUS = 0.85
+PRESS_FORCE, RELEASE_FORCE = 1.5, 0.5
+SETTLE = 0.03                       # s without contact before a release, or the end of a bump, counts
+SMOOTHING = 0.01                    # s: rigid contacts jitter, a real button's dome doesn't follow that
+# each package holds a red and a green LED
+LEDS = {"soc_a": (40.691, 43.485), "soc_b": (45.644, 43.485), "fpga_a": (91.999, 44.882), "fpga_b": (96.825, 44.882)}
+RED, GREEN, OFF = (1.0, 0.18, 0.08), (0.45, 1.0, 0.15), (0.62, 0.62, 0.58)
+# (x0, x1, y0, y1, bottom, top above the board): everything the tool could run into
+RAISED = {
+    "socket": (20.5, 96.0, 33.3, 40.0, 0.0, 5.2),
+    "card": (22.2, 93.5, -1.0, 33.4, 3.0, 4.2),
+    "chip": (63.4, 83.1, 6.7, 26.4, 4.2, 5.6),
+    "card_header": (54.5, 58.7, 3.5, 19.0, 4.2, 12.7),
+    "usb_soc": (-1.5, 9.0, 25.5, 34.5, 0.0, 3.3),
+    "usb_fpga": (-1.5, 9.0, 8.5, 17.5, 0.0, 3.3),
+    "usb_plug": (-24.0, -1.5, 7.5, 18.5, -1.5, 5.0),
+    "power_header": (-2.0, 4.0, 39.4, 44.6, 0.0, 6.0),
+    "gpio_header": (8.7, 39.6, 45.5, 66.0, 0.0, 6.5),
+    "uart_i2c_headers": (39.8, 55.6, 45.4, 54.8, 0.0, 9.0),
+    "pmod_1": (58.0, 73.4, 50.3, 70.0, 0.0, 6.5),
+    "pmod_2": (76.0, 91.4, 50.3, 70.0, 0.0, 6.5),
+}
+SCREWS = [(4.0, 4.0), (4.0, 51.0), (96.0, 4.0), (96.0, 51.0)]
+
+
+def to_world(obj: dict, x: float, y: float, height: float = 0.0) -> list[float]:
+    """A point on the board (mm) in the arm's frame (m). `xyz` is the board's centre on the table; at yaw 0 its long
+    edge runs across, the USB side to the left, so its labels are upright for the wrist camera."""
+    along, across = (y - SIZE[1] / 2) / 1000, -(x - SIZE[0] / 2) / 1000
+    c, s = math.cos(obj.get("yaw", 0.0)), math.sin(obj.get("yaw", 0.0))
+    ox, oy, oz = obj["xyz"]
+    return [ox + c * along - s * across, oy + s * along + c * across, oz + (SURFACE + height) / 1000]
+
+
+def add_to(spec: mujoco.MjSpec, obj: dict, **contact):
+    """Add the board to a MuJoCo spec, fixed to the table. `contact`: how its solid parts collide."""
+    from PIL import Image
+
+    photo = Image.open(PHOTO).convert("RGB")
+    yaw = obj.get("yaw", 0.0) - math.pi / 2             # the board's x is the world's -y
+    body = spec.worldbody.add_body(name="sophia", pos=to_world(obj, 0, 0),
+                                   quat=[math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)])
+    box, cylinder = mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_CYLINDER
+
+    def block(name, x0, x1, y0, y1, z0, z1, rgba=(0.06, 0.06, 0.07, 1), solid=True):
+        body.add_geom(name=f"sophia/{name}", type=box, pos=[(x0 + x1) / 2000, (y0 + y1) / 2000, (z0 + z1) / 2000],
+                      size=[(x1 - x0) / 2000, (y1 - y0) / 2000, (z1 - z0) / 2000], rgba=rgba,
+                      **(contact if solid else {"contype": 0, "conaffinity": 0}))
+
+    def picture(name, x0, x1, y0, y1, z):
+        """The photo of that part, as a sheet just above it."""
+        crop = photo.crop([round(v * PHOTO_SCALE) for v in
+                           (x0 - PHOTO_X[0], PHOTO_Y[1] - y1, x1 - PHOTO_X[0], PHOTO_Y[1] - y0)])
+        texture = spec.add_texture(name=name, type=mujoco.mjtTexture.mjTEXTURE_2D, width=crop.width,
+                                   height=crop.height, nchannel=3)
+        texture.data = crop.tobytes()
+        material = spec.add_material(name=name, specular=0.1)
+        material.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = name
+        body.add_geom(type=box, pos=[(x0 + x1) / 2000, (y0 + y1) / 2000, (z + 0.03) / 1000],
+                      size=[(x1 - x0) / 2000, (y1 - y0) / 2000, 0.00003], material=name, contype=0, conaffinity=0)
+
+    block("case", -3.0, 103.0, -3.0, 58.0, -SURFACE, -1.6)
+    block("board", 0.0, SIZE[0], 0.0, SIZE[1], -1.6, 0.0)
+    picture("board", 0.0, SIZE[0], 0.0, SIZE[1], 0.0)
+    for name, (x0, x1, y0, y1, z0, z1) in RAISED.items():
+        block(name, x0, x1, y0, y1, z0, z1, (0.85, 0.85, 0.85, 1) if name == "usb_plug" else (0.06, 0.06, 0.07, 1))
+        picture(name, x0, x1, y0, y1, z1)
+    for i, (x, y) in enumerate(SCREWS):
+        body.add_geom(name=f"sophia/screw{i}", type=cylinder, pos=[x / 1000, y / 1000, 0.0015],
+                      size=[0.00275, 0.0015, 0], rgba=[0.05, 0.05, 0.05, 1], **contact)
+    for name, (x, y) in BUTTONS.items():
+        a, b = (1.25, 1.5) if name in TURNED else (1.5, 1.25)
+        block(f"{name}/housing", x - a, x + a, y - b, y + b, 0.0, BUTTON_TOP - 0.4, (0.75, 0.75, 0.72, 1))
+        body.add_geom(name=f"sophia/{name}", type=cylinder, pos=[x / 1000, y / 1000, BUTTON_TOP / 2000],
+                      size=[PLUNGER_RADIUS / 1000, BUTTON_TOP / 2000, 0], rgba=[0.03, 0.03, 0.03, 1], **contact)
+    for name, (x, y) in LEDS.items():
+        block(f"{name}/package", x - 1.6, x + 1.6, y - 1.35, y + 1.35, 0.0, 1.0, (0.8, 0.8, 0.76, 1))
+        for color, dx in (("red", -0.7), ("green", 0.7)):
+            material = spec.add_material(name=f"sophia/{name}/{color}", rgba=[*OFF, 1], specular=0.0)
+            body.add_geom(type=cylinder, pos=[(x + dx) / 1000, y / 1000, 0.00055], size=[0.00062, 0.00055, 0],
+                          material=material.name, contype=0, conaffinity=0)
+
+
+class SophiaLake:
+    """What the board does: watches the buttons and drives the LEDs of a model that `add_to` built."""
+
+    def __init__(self, model: mujoco.MjModel):
+        self.model = model
+        self._plungers = {model.geom(f"sophia/{name}").id: name for name in BUTTONS}
+        self._parts = {i: model.geom(i).name.split("/")[1] for i in range(model.ngeom)
+                       if model.geom(i).name.startswith("sophia/") and not model.geom(i).name.endswith("/housing")
+                       and i not in self._plungers}
+        self._materials = {(led, color): model.material(f"sophia/{led}/{color}").id
+                           for led in LEDS for color in ("red", "green")}
+        self.reset()
+
+    def reset(self):
+        self.presses = dict.fromkeys(BUTTONS, 0)
+        self.peak_force = dict.fromkeys(BUTTONS, 0.0)
+        self.bumps = 0                  # separate times the tool ran into anything that isn't a button
+        self.log: list[tuple[float, str]] = []
+        self.running = False            # is the chip running its program?
+        self._force = dict.fromkeys(BUTTONS, 0.0)
+        self._down: dict = {}           # button -> when it was last held
+        self._last_bump = -math.inf
+        self._later: list[tuple] = []   # (time, what to do)
+        self.lit = {("fpga_b", "red")}
+        self._show()
+
+    def _show(self):
+        for key, material in self._materials.items():
+            on = key in self.lit
+            self.model.mat_rgba[material] = [*((RED if key[1] == "red" else GREEN) if on else OFF), 1]
+            self.model.mat_emission[material] = 1.0 if on else 0.0
+
+    def step(self, data: mujoco.MjData):
+        """Call after every physics step."""
+        force = dict.fromkeys(BUTTONS, 0.0)
+        bumped, wrench = None, np.zeros(6)
+        for i in range(data.ncon):
+            pair = (data.contact.geom1[i], data.contact.geom2[i])
+            name = self._plungers.get(pair[0]) or self._plungers.get(pair[1])
+            if name:
+                mujoco.mj_contactForce(self.model, data, i, wrench)
+                force[name] += wrench[0]
+            else:
+                bumped = bumped or self._parts.get(pair[0]) or self._parts.get(pair[1])
+        if bumped:
+            if data.time - self._last_bump > SETTLE:
+                self.bumps += 1
+                self._note(data.time, f"bumped into {bumped}")
+            self._last_bump = data.time
+        for name, newtons in force.items():
+            self._force[name] += (newtons - self._force[name]) * self.model.opt.timestep / SMOOTHING
+            newtons = self._force[name]
+            self.peak_force[name] = max(self.peak_force[name], newtons)
+            if newtons >= PRESS_FORCE and name not in self._down:
+                self.presses[name] += 1
+                self._pressed(name, data.time)
+                self._down[name] = data.time
+            elif name in self._down:
+                if newtons >= RELEASE_FORCE:
+                    self._down[name] = data.time
+                elif data.time - self._down[name] > SETTLE:
+                    del self._down[name]
+        while self._later and self._later[0][0] <= data.time:
+            self._later.pop(0)[1](data.time)
+            self._show()
+
+    def _note(self, now: float, text: str):
+        self.log.append((round(now, 2), text))
+
+    def _pressed(self, name: str, now: float):
+        self._note(now, f"{name} pressed")
+        if name == "rst":
+            self.running = False
+            self._drop("soc")
+            self._later = [(now + 0.5, self._all_on), (now + 1.0, self._booted)]
+        elif name == "fpga_rst":
+            self._drop("fpga")
+            self._later = sorted([*self._later, (now + 1.0, self._fpga_ready)], key=lambda item: item[0])
+        elif name in ("sw8", "sw9"):
+            self.lit ^= {("fpga_a", "red" if name == "sw8" else "green")}
+        elif self.running:
+            led = {"sw1": ("soc_a", "red"), "sw2": ("soc_a", "green"),
+                   "sw3": ("soc_b", "red"), "sw4": ("soc_b", "green")}
+            self.lit ^= {led[name]}
+        self._show()
+
+    def _drop(self, prefix: str):
+        self.lit = {key for key in self.lit if not key[0].startswith(prefix)}
+
+    def _all_on(self, now: float):
+        self.lit |= {key for key in self._materials if key[0].startswith("soc")}
+
+    def _booted(self, now: float):
+        self._drop("soc")
+        self.lit |= {("soc_a", "green")}
+        self.running = True
+        self._note(now, "chip booted")
+
+    def _fpga_ready(self, now: float):
+        self.lit |= {("fpga_b", "red")}
+        self._note(now, "FPGA ready")
+
+    def status(self) -> dict:
+        return {"presses": dict(self.presses), "peak_force": {k: round(v, 1) for k, v in self.peak_force.items()},
+                "bumps": self.bumps, "lit": sorted(f"{led} {color}" for led, color in self.lit),
+                "chip": "running" if self.running else "not running", "log": self.log[-6:]}

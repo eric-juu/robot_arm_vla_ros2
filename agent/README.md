@@ -36,6 +36,10 @@ To pick up the red block by hand: **above_a**, **at_a**, drag the gripper slider
 
 Its wrist camera, fingers and grip are matched to a photo from the real arm (`PHOTO_WRIST` in `k1_agent/scene.py`; an estimate, not a calibration), so the picture shows how far open the gripper is. `k1-agent eval` keeps the URDF's camera, which doesn't see the fingers, so its results stay comparable.
 
+`k1-agent sim --physics mujoco` (needs `.[physics]`) puts real physics behind the same page: motors with limited strength that sag under load, gravity, and blocks held only by friction. The page also shows the whole arm. Which numbers are measured and which are guesses is at the top of `k1_agent/physics.py`.
+
+`k1-agent sim sophia` is the same with our dev board on the table (a [Sophia Lake](https://github.com/ucb-bar/Sophia-Lake) with an Albatross card) and a stylus in the gripper, because the fingers are too wide for its buttons. To press one, use the poses in order: `above_rst`, `near_rst`, `press_rst`, `near_rst`, `above_rst`. A panel on the page says what was pressed and which LEDs are on. What the LEDs mean is a guess; see the top of `k1_agent/sophia.py`.
+
 ## Running a task
 
 1. Start the bringup, open the web page and **enable the motors**. Keep the page open: STOP there aborts the agent.

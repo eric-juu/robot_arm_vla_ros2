@@ -104,8 +104,8 @@ class SimServer:
         """`limits`: a number (+- for every joint) or (mins, maxs). `agent_policy`: k1_web's AgentPolicy fields
         (allow_enable, free_motion, limits_min/max, max_velocity), the defaults being the real server's; the
         policy object stays reachable as `self.agent_policy`. `scene`: a k1_agent.scene spec, or None.
-        `wrist`: a k1_agent.scene.Wrist, default the URDF's. `port`: default any free one. `page`: serve the real control page, for a person
-        in a browser (tests and evaluations only need the API)."""
+        `wrist`: a k1_agent.scene.Wrist, default the URDF's. `port`: default any free one.
+        `page`: serve the real control page, for a person in a browser (tests and evaluations only need the API)."""
         import_k1_web()
         import tempfile
 
@@ -126,6 +126,7 @@ class SimServer:
                 # browsers show a video frame once the next one arrives, so keep sending while the arm is still
                 return (int(time.monotonic() * 10) if page else seq), jpeg
 
+        self.page = page
         self.token = token or secrets.token_hex(16)
         self._tmp = None if workdir else tempfile.TemporaryDirectory(prefix="k1sim-")
         workdir = workdir or self._tmp.name
@@ -166,10 +167,34 @@ class SimServer:
         self.agent_policy = AgentPolicy(**(agent_policy or {}))
         app = create_app(self.controller, self.poses, enable_fn,
                          WebConfig(self.token, static, state_rate_hz=50.0, agent_policy=self.agent_policy))
+        self.app = app
+        self.start_pose = [0.0] * 6             # where the page's reset button puts the arm
+        self._index = os.path.join(static, "index.html")
+        if page:
+            self._add_reset_button()
         self.port = free_port() if port is None else check_port(port)
         self.url = f"http://127.0.0.1:{self.port}"
         self._server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning"))
         self._running = False
+
+    def add_to_page(self, html: str):
+        """Put something under the camera on this simulator's copy of the control page."""
+        with open(self._index, encoding="utf-8") as f:
+            page = f.read()
+        marker = '    </section>\n\n    <section class="controls card">'
+        if marker not in page:
+            raise RuntimeError("k1_web's index.html changed; update SimServer.add_to_page")
+        with open(self._index, "w", encoding="utf-8", newline="\n") as f:
+            f.write(page.replace(marker, f"{html}\n{marker}"))
+
+    def _add_reset_button(self):
+        @self.app.post("/sim/reset")
+        def reset():        # not async: it waits for the arm, so it runs in a worker thread
+            self.reset(self.start_pose)
+            self.controller.set_gripper(1.0)        # so the page's slider shows it open again
+            return {"ok": True}
+
+        self.add_to_page("""<button onclick="fetch('/sim/reset', {method: 'POST'})">Reset the simulated scene</button>""")
 
     def start(self) -> "SimServer":
         self._running = True

@@ -16,6 +16,7 @@ gemini = ["google-genai>=1.50"]
 mcp = ["mcp"]
 all = ["anthropic", "openai>=1.66", "google-genai>=1.50", "mcp"]
 sim = ["fastapi", "uvicorn"]                     # the simulated arm for `k1-agent eval`
+physics = ["mujoco>=3.3"]                         # `k1-agent sim --physics mujoco`
 test = ["pytest", "fastapi", "uvicorn", "httpx"]
 
 [project.scripts]
@@ -23,3 +24,6 @@ k1-agent = "k1_agent.cli:main"
 
 [tool.setuptools]
 packages = ["k1_agent", "k1_agent.providers"]
+
+[tool.setuptools.package-data]
+k1_agent = ["assets/*.jpg"]

@@ -68,10 +68,10 @@ class Wrist:
 
 
 URDF_WRIST = Wrist()
-# The real arm's view: the camera is fitted by eye and least squares to one low-resolution photo of the open gripper
-# (an estimate, not a calibration). The fingers have the length of the URDF's meshes and hold a block between them;
+# The real arm's view: the camera is fitted to photos of the open gripper (an estimate, not a calibration), and agrees
+# with the image motion measured in skills/wrist-camera-calibration.md. It sits about 1 cm right of the centre. The fingers have the length of the URDF's meshes and hold a block between them;
 # the URDF's grasping frame is inside the palm.
-PHOTO_WRIST = Wrist(camera_offset=(0.015, 0.0, 0.080), camera_tilt=0.59, hfov=math.radians(71.0),
+PHOTO_WRIST = Wrist(camera_offset=(0.015, -0.0105, 0.080), camera_tilt=0.59, hfov=math.radians(71.0),
                     finger_length=0.0505, grasp_offset=(0.100, 0.0, 0.0))
 
 COLORS = {"red": (200, 40, 40), "blue": (40, 80, 200), "green": (40, 150, 70), "yellow": (230, 200, 40),
@@ -96,6 +96,11 @@ SCENES = {
         {"name": "pwr", "kind": "led", "xyz": [0.25, 0.02, 0.006], "color": "green", "on": True},
         {"name": "stat", "kind": "led", "xyz": [0.25, 0.005, 0.006], "color": "orange", "on": False},
         {"name": "display", "kind": "display", "xyz": [0.29, 0.015, 0.006], "size": [0.03, 0.02], "text": "42"},
+    ],
+    # our real dev board, and a stylus in the gripper to press its buttons (k1_agent.sophia; physics simulator only)
+    "sophia": [
+        {"name": "board", "kind": "sophia", "xyz": [0.28, 0.0, 0.0]},
+        {"name": "stylus", "kind": "stylus", "xyz": [0.0, 0.0, 0.0]},
     ],
 }
 

@@ -77,14 +77,22 @@ def cmd_sim(config, args):
     try:
         from k1_agent.scene import PHOTO_WRIST, SCENES
         from k1_agent.sim import PHOTO_POSES, SimServer
+        kind, poses = SimServer, PHOTO_POSES
+        physics = args.physics or ("mujoco" if args.scene == "sophia" else "simple")
+        if physics == "simple" and args.scene == "sophia":
+            raise ValueError("the sophia scene needs --physics mujoco")
+        if physics == "mujoco":
+            from k1_agent.physics import PhysicsSim
+            kind, poses = PhysicsSim, None                  # it knows the poses for its scene
         if args.scene not in SCENES:
             raise ValueError(f"no scene {args.scene!r}; scenes: {', '.join(SCENES)}")
-        sim = SimServer(scene=args.scene, token=args.token, port=args.port, page=True, max_velocity=0.5,
-                        wrist=PHOTO_WRIST, poses=PHOTO_POSES)
+        sim = kind(scene=args.scene, token=args.token, port=args.port, page=True, max_velocity=0.5,
+                   wrist=PHOTO_WRIST, poses=poses)
     except ModuleNotFoundError as e:
-        raise ValueError(f"{e}; install the simulator with: pip install -e \".[sim]\"") from e
+        raise ValueError(f"{e}; install the simulator with: pip install -e \".[sim,physics]\"") from e
     with sim:
-        sim.reset(PHOTO_POSES["overview"]["joints"])
+        sim.start_pose = sim.poses.get("overview")["joints"]
+        sim.reset(sim.start_pose)
         print(f"Simulated arm ({args.scene}): {sim.url}   token: {sim.token}   Ctrl+C to stop", flush=True)
         while True:
             time.sleep(1)
@@ -526,7 +534,10 @@ def main(argv=None):
     add_safety_args(p)
 
     p = sub.add_parser("sim", help="a simulated arm to drive in the browser (no arm, no ROS)")
-    p.add_argument("scene", nargs="?", default="tabletop", help="tabletop (default), bench or empty")
+    p.add_argument("scene", nargs="?", default="tabletop", help="tabletop (default), bench, sophia (our dev board) or empty")
+    p.add_argument("--physics", choices=["simple", "mujoco"],
+                   help="mujoco: gravity, motors and friction, and a view of the whole arm (needs .[physics]); "
+                        "the default for sophia, otherwise simple")
     p.add_argument("--port", type=int, default=8090)
     p.add_argument("--token", default="sim", help="what to sign in with (default sim)")
 

@@ -1,0 +1,467 @@
+"""
+The simulated K1 with real physics (MuJoCo): `k1-agent sim --physics mujoco`.
+
+The same k1_web server, page, limits and STOP as k1_agent.sim, with the arm behind them replaced: motors with limited
+strength follow the commanded pose, blocks fall, slide and are held by friction, and a second camera shows the whole
+arm on the page. The robot is k1_description's URDF; the wrist camera is scene.PHOTO_WRIST.
+
+Where the numbers come from:
+- joint geometry, masses and torque limits: the URDF (NXROBO's values)
+- 20 targets per second: the driver's cap, measured on the real arm (k1_driver_py/throttle.py)
+- SHOULDER and ELBOW stiffness and friction: a rough estimate from the notes in skills/pen-to-box.md and
+  pick-marker-to-box.md. Lifting, the shoulder stopped 0.03 to 0.06 rad short; lowering, it stopped on target. With
+  0.9 N m of gravity there, that takes about 40 N m/rad and 0.8 N m of friction.
+- everything else (the small joints, damping, grip strength, block weight and friction): plausible guesses, to be
+  replaced with measurements
+
+The dev board of the "sophia" scene is k1_agent.sophia.
+
+Not modelled: the arm touching itself, the bench scene's board, and k1_agent.sim's faults (block, stall_gripper,
+set_zero_shift, drop_held). The evaluations use k1_agent.sim.
+"""
+import asyncio
+import glob
+import io
+import math
+import os
+import re
+import threading
+import time
+
+import mujoco
+import numpy as np
+
+from k1_agent import scene as sc
+from k1_agent import sophia
+from k1_agent.primitives import ARM_JOINTS
+from k1_agent.sim import FINGER_TRAVEL_M, PHOTO_POSES, SIM_LIMITS, SimServer
+
+DESCRIPTION = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                           "ros2", "k1_description")
+JOINTS = [f"joint{i}" for i in range(1, 7)]
+FINGERS = ["joint_gripper_left", "joint_gripper_right"]
+TIMESTEP = 0.002
+COMMAND_PERIOD = 0.05
+REPORT_PERIOD = 0.02
+MAX_CATCH_UP = 0.1              # after a hiccup, let the simulation fall behind rather than race
+
+# per joint: stiffness (N m/rad), damping (N m s/rad), friction (N m), torque limit (N m)
+SMALL, LARGE = (40.0, 1.5, 0.2, 4.4), (40.0, 2.5, 0.8, 8.3)
+MOTORS = [SMALL, LARGE, LARGE, SMALL, SMALL, SMALL]
+ARMATURE = 0.02                 # the geared motor's own inertia, kg m^2
+RELEASED_FRICTION = 0.05        # with the motors off the arm sinks, as the real one does
+GRIP_FORCE = 10.0               # N per finger (the URDF's effort limit)
+FINGER_SPEED = 0.08             # m/s
+BLOCK_DENSITY = 600.0           # kg/m^3, wood
+FRICTION = [1.0, 0.01, 0.0005]  # sliding, twisting, rolling
+HARD = [2 * TIMESTEP, 1.0]      # contact softness: the stiffest that is stable, or the fingers sink into a block
+
+# The stylus the gripper holds in the Sophia Lake scene: its fingers are ten times too wide for the buttons. It is fixed
+# in the gripper, which stays shut on it: it can't slip or be dropped.
+STYLUS_TIP = 0.145              # how far its tip is ahead of link6, m (the fingertips are at 0.120)
+STYLUS_RADIUS, STYLUS_TIP_RADIUS = 0.0035, 0.001
+# Heights over a button, mm. The joints all move at the same speed and so finish one after the other, which swings the
+# tip sideways: only a short move from "near" goes down straight. The motors give, so pressing means aiming below the
+# button. "above" is high because the arm sags when it lifts: it ends some 15 mm lower, and must still clear the board.
+APPROACH = {"above": 40.0, "near": 3.0, "press": -3.0}
+INWARD = 0.001                  # m towards the base: the tip slides outwards by about this as it pushes
+
+ROBOT, WORLD = 1, 2             # contact groups: the robot touches the world, not itself
+WRIST, ARM = "wrist", "arm"     # cameras
+# In physics the fingertips need a little more room above the table than PHOTO_POSES leaves them
+PHYSICS_POSES = {**{k: v for k, v in PHOTO_POSES.items() if not k.startswith("bench")},
+                 "overview": {"joints": [0.0, -0.068, -0.091, 0.0, -1.267, 0.0]},       # as saved on the real arm
+                 "at_a": {"joints": [0.0, -0.447, -0.044, 0.0, -1.08, 0.0]}}
+
+
+def build_model(objects: list[dict], wrist: sc.Wrist = sc.PHOTO_WRIST) -> mujoco.MjModel:
+    """The K1 on a table with the blocks and tape marks of a k1_agent.scene spec."""
+    unsupported = {o["kind"] for o in objects} - {"block", "mark", "sophia", "stylus"}
+    if unsupported:
+        raise ValueError(f"the physics simulator has no {', '.join(sorted(unsupported))} yet; "
+                         "use the simple one for this scene (--physics simple)")
+    with open(os.path.join(DESCRIPTION, "urdf", "k1_standalone.urdf"), encoding="utf-8") as f:
+        urdf = re.sub(r'filename="[^"]*?([^/"]+\.STL)"', r'filename="\1"', f.read())
+    urdf = re.sub(r"(<robot[^>]*>)", r'\1<mujoco><compiler balanceinertia="true" discardvisual="false"/></mujoco>',
+                  urdf, count=1)
+    meshes = {}
+    for path in glob.glob(os.path.join(DESCRIPTION, "meshes", "*.STL")):
+        with open(path, "rb") as f:
+            meshes[os.path.basename(path)] = f.read()
+    spec = mujoco.MjSpec.from_string(urdf, assets=meshes)
+    spec.option.timestep = TIMESTEP
+    spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+    spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
+    spec.option.impratio = 10.0                 # firmer friction, so a held block doesn't creep
+    spec.option.noslip_iterations = 5           # nor the joints, whose friction would otherwise give slowly
+    spec.stat.extent, spec.stat.center = 1.0, [0.2, 0.0, 0.2]
+    spec.visual.map.znear = 0.005
+    spec.visual.headlight.ambient, spec.visual.headlight.diffuse = [0.45] * 3, [0.35] * 3
+    spec.visual.headlight.specular = [0.0] * 3
+
+    # the URDF's meshes: the moving links' convex hulls touch the world, the gripper gets boxes that fit it better
+    for body in spec.bodies:
+        geoms = list(body.geoms)
+        gripper = body.name in ("link6", "link_gripper_left", "link_gripper_right")
+        for geom in geoms:
+            visual = geom.contype == 0 and geom.conaffinity == 0
+            if not visual and (gripper or body.name in ("world", "base_link", "link1")):
+                spec.delete(geom)
+            elif visual:
+                geom.rgba = [0.1, 0.1, 0.11, 1.0] if gripper else [0.32, 0.33, 0.36, 1.0]
+            else:
+                geom.contype, geom.conaffinity, geom.group = ROBOT, 0, 3
+
+    def solid(body, low, high):
+        body.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, pos=[(a + b) / 2 for a, b in zip(low, high)],
+                      size=[(b - a) / 2 for a, b in zip(low, high)], contype=ROBOT, conaffinity=0, group=3,
+                      friction=FRICTION, condim=4, solref=HARD, mass=0.0)
+
+    link6 = spec.body("link6")
+    solid(link6, (0.0, -0.058, -0.0223), (0.045, 0.058, 0.0359))
+    solid(link6, (0.045, -0.055, -0.0075), (0.077, 0.055, 0.0075))
+    solid(spec.body("link_gripper_left"), (0.008, 0.0, -0.0136), (wrist.finger_length, 0.009, 0.0136))
+    solid(spec.body("link_gripper_right"), (0.008, -0.009, -0.0136), (wrist.finger_length, 0.0, 0.0136))
+
+    if any(o["kind"] == "stylus" for o in objects):
+        def rod(start, end, radius, color, **extra):
+            link6.add_geom(type=mujoco.mjtGeom.mjGEOM_CAPSULE, fromto=[start, 0, 0, end, 0, 0], size=[radius, 0, 0],
+                           rgba=color, contype=ROBOT, conaffinity=0, friction=FRICTION, condim=4, mass=0.002, **extra)
+        rod(0.085, 0.130, STYLUS_RADIUS, [0.9, 0.9, 0.88, 1])
+        rod(0.130, STYLUS_TIP - STYLUS_TIP_RADIUS, STYLUS_TIP_RADIUS, [0.95, 0.45, 0.1, 1], name="stylus/tip")
+
+    # the wrist camera: MuJoCo's cameras look along -z with y up, the URDF's along z with y down
+    pose = sc.Pose(sc.rpy(*sc.CAMERA_RPY)) * sc.Pose(sc.axis_angle((1, 0, 0), -wrist.camera_tilt))
+    quat = np.zeros(4)
+    mujoco.mju_mat2Quat(quat, (np.array(pose.r) @ np.diag([1.0, -1.0, -1.0])).flatten())
+    link6.add_camera(name=WRIST, pos=wrist.camera_offset, quat=quat,
+                     fovy=math.degrees(2 * math.atan(sc.HEIGHT / 2 / wrist.focal)))
+
+    for name, (stiffness, damping, friction, limit) in zip(JOINTS, MOTORS):
+        joint = spec.joint(name)
+        joint.armature, joint.frictionloss = ARMATURE, friction
+        motor = spec.add_actuator(name=name, target=name, trntype=mujoco.mjtTrn.mjTRN_JOINT, group=1)
+        motor.set_to_position(kp=stiffness, kv=damping)
+        motor.forcelimited, motor.forcerange = True, [-limit, limit]
+    for name in FINGERS:
+        joint = spec.joint(name)
+        joint.armature = 0.05
+        motor = spec.add_actuator(name=name, target=name, trntype=mujoco.mjtTrn.mjTRN_JOINT, group=1)
+        motor.set_to_position(kp=2000.0, kv=40.0)
+        motor.forcelimited, motor.forcerange = True, [-GRIP_FORCE, GRIP_FORCE]
+
+    world = spec.worldbody
+    wood = [c / 255 for c in sc.TABLE]
+    spec.add_texture(name="grid", type=mujoco.mjtTexture.mjTEXTURE_2D, builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,
+                     mark=mujoco.mjtMark.mjMARK_EDGE, rgb1=wood, rgb2=wood, markrgb=[c * 0.88 for c in wood],
+                     width=128, height=128)
+    grid = spec.add_material(name="grid", texrepeat=[20, 20], texuniform=True, specular=0.0)
+    grid.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = "grid"
+    spec.add_texture(name="sky", type=mujoco.mjtTexture.mjTEXTURE_SKYBOX, builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,
+                     rgb1=[c / 255 for c in sc.WALL], rgb2=[c / 255 for c in sc.WALL], width=32, height=32)
+    world.add_geom(name="table", type=mujoco.mjtGeom.mjGEOM_BOX, pos=[0.4, 0.0, -0.02], size=[0.8, 1.0, 0.02],
+                   material="grid", contype=WORLD, conaffinity=ROBOT | WORLD, friction=FRICTION, condim=4)
+    world.add_light(pos=[0.1, 0.4, 1.2], dir=[0.1, -0.3, -1.0], type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
+                    diffuse=[0.4] * 3, specular=[0.0] * 3, castshadow=True)
+    eye, target = np.array([0.62, -0.62, 0.46]), np.array([0.17, 0.0, 0.13])
+    back = (eye - target) / np.linalg.norm(eye - target)
+    right = np.cross([0.0, 0.0, 1.0], back)
+    right /= np.linalg.norm(right)
+    world.add_camera(name=ARM, pos=eye, xyaxes=[*right, *np.cross(back, right)], fovy=42.0)
+
+    for obj in objects:
+        rgba = [c / 255 for c in sc.COLORS.get(obj.get("color"), sc.COLORS["red"])] + [1.0]
+        x, y, z = obj["xyz"]
+        if obj["kind"] == "stylus":
+            continue
+        if obj["kind"] == "sophia":
+            sophia.add_to(spec, obj, contype=WORLD, conaffinity=ROBOT | WORLD, friction=FRICTION, condim=4, solref=HARD)
+            continue
+        if obj["kind"] == "mark":
+            for size in ([0.025, 0.004, 0.0004], [0.004, 0.025, 0.0004]):
+                world.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, pos=[x, y, z + 0.0004], size=size, rgba=rgba,
+                               contype=0, conaffinity=0)
+            continue
+        size = [v / 2 for v in obj["size"]]
+        body = world.add_body(name=obj["name"], pos=[x, y, z + size[2]])
+        body.add_freejoint()
+        body.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=size, rgba=rgba, density=BLOCK_DENSITY, friction=FRICTION,
+                      condim=4, solref=HARD, contype=WORLD, conaffinity=ROBOT | WORLD)
+    return spec.compile()
+
+
+def aim(model: mujoco.MjModel, point) -> list[float]:
+    """The joints that put the stylus's tip at `point` (arm frame, m), pointing straight down."""
+    data, link6 = mujoco.MjData(model), model.body("link6").id
+    q, dofs = [model.joint(n).qposadr[0] for n in JOINTS], [model.joint(n).dofadr[0] for n in JOINTS]
+    data.qpos[q] = PHYSICS_POSES["overview"]["joints"]
+    down, moves, turns = np.array([0.0, 0.0, -1.0]), np.zeros((3, model.nv)), np.zeros((3, model.nv))
+    for _ in range(200):
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        axis = data.xmat[link6].reshape(3, 3)[:, 0]
+        tip = data.xpos[link6] + STYLUS_TIP * axis
+        error = np.concatenate([point - tip, 0.3 * np.cross(axis, down)])
+        if np.abs(error).max() < 1e-5:
+            break
+        mujoco.mj_jac(model, data, moves, turns, tip, link6)
+        jacobian = np.vstack([moves, 0.3 * turns])[:, dofs]
+        jacobian[:, [3, 5]] = 0.0                       # the two rolls stay at 0
+        data.qpos[q] += jacobian.T @ np.linalg.solve(jacobian @ jacobian.T + 1e-5 * np.eye(6), error)
+    joints = data.qpos[q].tolist()
+    if np.abs(error).max() > 1e-4 or any(not low <= p <= high for p, low, high in zip(joints, *SIM_LIMITS)):
+        raise ValueError(f"the stylus can't reach {[round(float(v), 3) for v in point]} pointing straight down")
+    return joints
+
+
+def sophia_poses(model: mujoco.MjModel, board: dict, buttons=("rst", "fpga_rst", "sw1")) -> dict:
+    """Poses above, near and on the board's buttons, calculated from where it really is: as if taught by hand."""
+    poses = {k: v for k, v in PHYSICS_POSES.items() if k in ("zero", "home", "ready", "overview")}
+    for name in buttons:
+        for pose, height in APPROACH.items():
+            x, y, z = sophia.to_world(board, *sophia.BUTTONS[name], sophia.BUTTON_TOP + height)
+            inward = 1 - INWARD / math.hypot(x, y)
+            joints = aim(model, [x * inward, y * inward, z])
+            poses[f"{pose}_{name}"] = {"joints": [round(p, 4) for p in joints], "gripper": 0.0}
+    return poses
+
+
+class PhysicsSim(SimServer):
+    """SimServer with MuJoCo behind it. `scene` may hold blocks and marks (the presets "tabletop" and "empty"), or the
+    Sophia Lake and a stylus ("sophia"), whose default poses are above and on its buttons."""
+
+    def __init__(self, scene="tabletop", wrist: sc.Wrist = sc.PHOTO_WRIST, poses: dict | None = None,
+                 max_velocity: float = 0.5, **kwargs):
+        if poses is None:
+            objects = sc.Scene.from_spec(scene).objects
+            board = next((o for o in objects if o["kind"] == "sophia"), None)
+            stylus = any(o["kind"] == "stylus" for o in objects)
+            poses = sophia_poses(build_model(objects, wrist), board) if board and stylus else PHYSICS_POSES
+        super().__init__(scene=scene, wrist=wrist, poses=poses, max_velocity=max_velocity, **kwargs)
+        self._images: dict = {}                 # camera -> (time it was asked for, number, jpeg)
+        self._wanted: set = set()
+        self._image_ready = threading.Condition()
+        self._render_error: Exception | None = None
+        self._reset_lock = threading.Lock()
+        self._resetting = False                 # the arm holds still and ignores the controller
+        self._load(scene)
+        if self.page:
+            self._add_arm_view()
+            if self.board is not None:
+                self._add_board_status()
+
+    def _load(self, scene):
+        objects = sc.Scene.from_spec(scene).objects
+        model = build_model(objects, self.wrist)
+        with self._lock:
+            self.model, self.data = model, mujoco.MjData(model)
+            kinds = {o["kind"] for o in objects}
+            self.board = sophia.SophiaLake(model) if "sophia" in kinds else None
+            self._closed = -FINGER_TRAVEL_M         # where the fingers stop: on the stylus, if there is one
+            self._holds_stylus = "stylus" in kinds
+            if self._holds_stylus:
+                self._closed = STYLUS_RADIUS - sc.FINGER_BASE[1]
+            self._loaded = scene
+            self._q = [model.joint(n).qposadr[0] for n in JOINTS]
+            self._fingers = [model.joint(n).qposadr[0] for n in FINGERS]
+            self._dofs = [model.joint(n).dofadr[0] for n in JOINTS]
+            self._place([0.0] * 6, 1.0)
+
+    def _place(self, joints, gripper: float):
+        """Everything back to its start, the arm at `joints`. Call with the lock held."""
+        mujoco.mj_resetData(self.model, self.data)
+        if self.board is not None:
+            self.board.reset()
+        self.arm, self.gripper = list(joints), gripper
+        self._finger_target = self._finger_goal()
+        self.data.qpos[self._q] = joints
+        self.data.qpos[self._fingers] = self._finger_target
+        self._target = list(joints)
+        self._power(True)
+        mujoco.mj_forward(self.model, self.data)
+
+    def _power(self, on: bool):
+        self._powered = on
+        self.model.opt.disableactuator = 0 if on else 1 << 1        # actuator group 1: all of them
+        self.model.dof_frictionloss[self._dofs] = [m[2] if on else RELEASED_FRICTION for m in MOTORS]
+
+    # ---- what the evaluations' simulator does with geometry, done with physics ----
+
+    def start(self):
+        self._running = True
+        threading.Thread(target=self._render_loop, daemon=True).start()
+        return super().start()
+
+    def reset(self, joints=None, gripper: float = 1.0, enabled: bool = True, scene=None):
+        if scene is not None and scene != self._loaded:
+            self._load(scene)
+        with self._reset_lock:
+            with self._lock:
+                self._resetting = True          # or a move that was under way would pull the arm back
+                self._place(list(joints if joints is not None else [0.0] * 6), gripper)
+                self._clear_faults()
+            time.sleep(0.1)                     # a joint state from the new pose reaches the controller
+            self.controller.set_enabled(False)
+            self.controller.set_enabled(enabled)
+            with self._lock:
+                self._resetting = False
+            deadline = time.monotonic() + 2
+            while enabled and self.controller.not_ready_reason() is not None and time.monotonic() < deadline:
+                time.sleep(0.02)
+
+    def _loop(self):
+        clock = time.monotonic()
+        next_command = next_report = clock
+        while self._running:
+            now = time.monotonic()
+            if now >= next_command:
+                next_command = max(next_command + COMMAND_PERIOD, now)
+                with self._lock:
+                    if not self._resetting:
+                        self._command()
+            clock = max(clock, now - MAX_CATCH_UP)
+            with self._lock:
+                while clock < now:
+                    self._step()
+                    clock += TIMESTEP
+                measured, stale = self._measured(), now < self._stale_until
+            if now >= next_report:
+                next_report = max(next_report + REPORT_PERIOD, now)
+                if not stale:
+                    self.controller.on_joint_state(ARM_JOINTS + ["gripper"], measured)
+            time.sleep(0.005)
+
+    def _command(self):
+        enabled = self.controller.enabled
+        arm, gripper = self.controller.tick(COMMAND_PERIOD)
+        if enabled != self._powered:
+            self._power(enabled)
+            self._target = self.data.qpos[self._q].tolist()     # no jump when the motors come back
+        if arm is not None:
+            self._target = arm
+        if gripper is not None:
+            self.gripper = gripper
+
+    def _finger_goal(self) -> float:
+        return self._closed if self._holds_stylus else -FINGER_TRAVEL_M * (1.0 - self.gripper)
+
+    def _step(self):
+        goal, step = self._finger_goal(), FINGER_SPEED * TIMESTEP
+        self._finger_target += min(max(goal - self._finger_target, -step), step)
+        self.data.ctrl[:6] = self._target
+        self.data.ctrl[6:8] = self._finger_target
+        mujoco.mj_step(self.model, self.data)
+        if self.board is not None:
+            self.board.step(self.data)
+        self.arm = self.data.qpos[self._q].tolist()
+
+    def _opening(self) -> float:
+        return min(max(1.0 + float(np.mean(self.data.qpos[self._fingers])) / FINGER_TRAVEL_M, 0.0), 1.0)
+
+    def position(self, name: str) -> list[float]:
+        """Where a block's centre is, in metres."""
+        with self._lock:
+            return self.data.body(name).xpos.tolist()
+
+    def board_status(self) -> dict:
+        """What the Sophia Lake has noticed: presses, forces, LEDs (see sophia.SophiaLake.status)."""
+        with self._lock:
+            return self.board.status()
+
+    def _unsupported(self, *args, **kwargs):
+        raise NotImplementedError("this fault only exists in the simple simulator (k1_agent.sim)")
+
+    block = stall_gripper = set_zero_shift = drop_held = view = _unsupported
+
+    # ---- cameras: one thread owns the OpenGL context and draws what was asked for ----
+
+    def frame(self) -> tuple[int, bytes | None]:
+        if not self._camera_on:
+            return 0, None
+        return self.image(WRIST)
+
+    def image(self, camera: str, max_age: float = 0.12) -> tuple[int, bytes | None]:
+        """The latest picture. A video keeps asking, so it never waits; after a pause this waits for a new one."""
+        now = time.monotonic()
+        with self._image_ready:
+            self._wanted.add(camera)
+            self._image_ready.notify_all()
+            self._image_ready.wait_for(lambda: self._render_error or now - self._taken(camera) <= max_age, timeout=3.0)
+            if self._render_error:
+                raise RuntimeError("the simulator can't draw its cameras") from self._render_error
+            _, number, jpeg = self._images.get(camera, (0, 0, None))
+            return number, jpeg
+
+    def _taken(self, camera: str) -> float:
+        return self._images.get(camera, (-math.inf,))[0]
+
+    def _render_loop(self):
+        from PIL import Image
+
+        model = renderer = data = None
+        try:
+            while self._running:
+                with self._image_ready:
+                    if not self._image_ready.wait_for(lambda: self._wanted, timeout=0.5):
+                        continue
+                    wanted, self._wanted = self._wanted, set()
+                with self._lock:
+                    if model is not self.model:
+                        if renderer is not None:
+                            renderer.close()
+                        model, data = self.model, mujoco.MjData(self.model)
+                        renderer = mujoco.Renderer(model, sc.HEIGHT, sc.WIDTH)
+                    data.qpos[:] = self.data.qpos
+                    taken = time.monotonic()
+                mujoco.mj_kinematics(model, data)
+                mujoco.mj_camlight(model, data)
+                for camera in wanted:
+                    renderer.update_scene(data, camera)
+                    out = io.BytesIO()
+                    Image.fromarray(renderer.render()).save(out, format="JPEG", quality=80)
+                    with self._image_ready:
+                        number = self._images.get(camera, (0, 0, None))[1] + 1
+                        self._images[camera] = (taken, number, out.getvalue())
+                        self._image_ready.notify_all()
+        except Exception as e:
+            with self._image_ready:
+                self._render_error = e
+                self._image_ready.notify_all()
+            raise
+        finally:
+            if renderer is not None:
+                renderer.close()
+
+    def _add_board_status(self):
+        @self.app.get("/sim/board")
+        def board():
+            return self.board_status()
+
+        self.add_to_page("""<p class="muted">board (simulator only; the AI does not see this)</p>
+<pre id="sim-board" style="white-space:pre-wrap"></pre>
+<script>
+setInterval(async () => {
+  const b = await (await fetch('/sim/board')).json();
+  const pressed = Object.entries(b.presses).filter(([, n]) => n).map(([k, n]) => `${k} x${n}`);
+  document.getElementById('sim-board').textContent = `chip: ${b.chip}\\nLEDs on: ${b.lit.join(', ') || 'none'}\\n` +
+    `pressed: ${pressed.join(', ') || 'nothing yet'}\\nbumped into other parts: ${b.bumps}\\n` +
+    b.log.map(([t, what]) => `${t.toFixed(1)} s  ${what}`).join('\\n');
+}, 500);
+</script>""")
+
+    def _add_arm_view(self):
+        from fastapi.responses import StreamingResponse
+
+        async def frames():
+            while self._running:
+                jpeg = self.image(ARM, max_age=0.3)[1]
+                yield b"--k1frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
+                await asyncio.sleep(0.1)
+
+        @self.app.get("/arm.mjpeg")             # open to anyone on this computer: it only shows a simulated arm
+        async def arm_view():
+            return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=k1frame",
+                                     headers={"Cache-Control": "no-store"})
+
+        self.add_to_page('<p class="muted">whole arm (simulator only; the AI does not see this)</p>\n'
+                         '<img src="/arm.mjpeg" alt="the whole simulated arm" style="width:100%;border-radius:6px">')
