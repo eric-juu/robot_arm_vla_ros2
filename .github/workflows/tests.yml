@@ -26,6 +26,9 @@ jobs:
       - name: k1_web
         working-directory: ros2/k1_web
         run: python -m pytest test -q
+      - name: k1_driver_py (ROS-free parts)
+        working-directory: ros2/k1_driver_py
+        run: python -m pytest test -q
       - name: unitree_k1_sdk
         working-directory: ros2/unitree_k1_sdk
         run: python -m pytest test -q

@@ -15,7 +15,8 @@ Browsers, agents and ROS action clients only ever send *goals*. The `ArmControll
 | Protection | What it does | Setting (`ros2/k1_web/config/k1_web.yaml`) |
 |---|---|---|
 | Joint limits | every goal is clamped to them | `joint_limits_min/max` (placeholders ±1.0 until measured, see [setup](setup.md#first-run-on-the-real-arm)) |
-| Speed cap | the commanded pose moves toward the goal at a capped speed, sent at a fixed rate | `max_joint_velocity`, `control_rate_hz` (keep the driver's `command_duration_ms` at 0) |
+| Speed cap | the commanded pose moves toward the goal at a capped speed, sent at a fixed rate | `max_joint_velocity`, `control_rate_hz` (20 Hz at most; keep the driver's `command_duration_ms` at 0) |
+| Command rate cap | the driver sends the arm at most one target per 50 ms, keeping only the newest; faster streams make the arm's board drop its state reports and replay old targets | the driver's `min_command_interval_ms` |
 | No jump on enable | after enabling, the command starts from the measured pose | |
 | Deadman | if every client disconnects or goes quiet, the arm holds where it is; the motors are never released automatically | `deadman_timeout_sec` |
 | Stale state | if `joint_states` stops arriving, commands stop | `state_timeout_sec` |

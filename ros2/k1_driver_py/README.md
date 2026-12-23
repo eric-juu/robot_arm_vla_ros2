@@ -24,6 +24,7 @@ Set in `config/k1_driver.yaml`, with `-p name:=value`, or with your own file (`p
 | `baudrate` | `1000000` | serial baud rate |
 | `publish_rate_hz` | `50.0` | how often `joint_states` is published |
 | `command_duration_ms` | `0` | time the firmware interpolates over per arm target (0 = as fast as possible; keep 0 under k1_web, which smooths itself) |
+| `min_command_interval_ms` | `50` | at most one arm target per this interval, whoever publishes; a newer target replaces a held one. The arm's board can't take 0 ms targets at 50 Hz: it stops reporting its state and can replay old targets, so the arm jumps back along its path |
 | `state_timeout_sec` | `1.0` | stop publishing if the arm has been silent this long (0 = never) |
 | `enable_on_start` / `disable_on_shutdown` | `false` | lock the motors at start / release them at shutdown (the arm collapses) |
 | `joint_names` | `[joint1, …, joint6, joint_gripper_left]` | names published on `joint_states`, in the SDK's order; the defaults match the URDF |
