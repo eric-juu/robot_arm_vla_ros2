@@ -96,6 +96,26 @@ def check_port(port: int) -> int:
     return port
 
 
+class LocalOnly:
+    """Middleware for the simulator's page: only answer this computer's own browser. The page can start AI tasks on
+    the user's account, and its default token is public, so it must not work through a tunnel or for another site."""
+
+    def __init__(self, app, port: int):
+        self.app, self.hosts = app, {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        headers = {k.decode().lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        origin = headers.get("origin")
+        if headers.get("host") in self.hosts and (origin is None or origin.removeprefix("http://") in self.hosts):
+            return await self.app(scope, receive, send)
+        if scope["type"] == "websocket":
+            return await send({"type": "websocket.close", "code": 1008})
+        await send({"type": "http.response.start", "status": 403, "headers": [(b"content-type", b"text/plain")]})
+        await send({"type": "http.response.body", "body": b"the simulator only answers the computer it runs on"})
+
+
 class SimServer:
 
     def __init__(self, limits=SIM_LIMITS, max_velocity: float = 1.0, poses: dict | None = None,
@@ -174,6 +194,8 @@ class SimServer:
             self._add_reset_button()
         self.port = free_port() if port is None else check_port(port)
         self.url = f"http://127.0.0.1:{self.port}"
+        if page:
+            app.add_middleware(LocalOnly, port=self.port)
         self._server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning"))
         self._running = False
 

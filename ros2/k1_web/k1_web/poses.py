@@ -50,6 +50,11 @@ class PoseStore:
                 raise CommandError(f"unknown pose {name!r}")
             return self._poses[name]
 
+    def replace(self, poses: dict):
+        """Other default poses (the simulator changed its scene). Poses the user saved stay."""
+        with self._lock:
+            self._poses = {**poses, **self._user}
+
     def save(self, name: str, joints, gripper: float | None):
         if not isinstance(name, str) or not POSE_NAME_RE.match(name):
             raise CommandError("pose name must be 1-32 letters, digits, '_' or '-'")

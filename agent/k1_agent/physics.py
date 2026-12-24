@@ -42,6 +42,7 @@ JOINTS = [f"joint{i}" for i in range(1, 7)]
 FINGERS = ["joint_gripper_left", "joint_gripper_right"]
 TIMESTEP = 0.002
 COMMAND_PERIOD = 0.05
+COMMAND_STEPS = round(COMMAND_PERIOD / TIMESTEP)
 REPORT_PERIOD = 0.02
 MAX_CATCH_UP = 0.1              # after a hiccup, let the simulation fall behind rather than race
 
@@ -127,7 +128,7 @@ def build_model(objects: list[dict], wrist: sc.Wrist = sc.PHOTO_WRIST) -> mujoco
         def rod(start, end, radius, color, **extra):
             link6.add_geom(type=mujoco.mjtGeom.mjGEOM_CAPSULE, fromto=[start, 0, 0, end, 0, 0], size=[radius, 0, 0],
                            rgba=color, contype=ROBOT, conaffinity=0, friction=FRICTION, condim=4, mass=0.002, **extra)
-        rod(0.085, 0.130, STYLUS_RADIUS, [0.9, 0.9, 0.88, 1])
+        rod(0.085, 0.130, STYLUS_RADIUS, [0.9, 0.9, 0.88, 1], name="stylus/shaft")
         rod(0.130, STYLUS_TIP - STYLUS_TIP_RADIUS, STYLUS_TIP_RADIUS, [0.95, 0.45, 0.1, 1], name="stylus/tip")
 
     # the wrist camera: MuJoCo's cameras look along -z with y up, the URDF's along z with y down
@@ -190,8 +191,9 @@ def build_model(objects: list[dict], wrist: sc.Wrist = sc.PHOTO_WRIST) -> mujoco
     return spec.compile()
 
 
-def aim(model: mujoco.MjModel, point) -> list[float]:
-    """The joints that put the stylus's tip at `point` (arm frame, m), pointing straight down."""
+def aim(model: mujoco.MjModel, point, reach: float = STYLUS_TIP, roll: float = 0.0) -> list[float]:
+    """The joints that put the point `reach` ahead of link6 (default: the stylus's tip) at `point` (arm frame, m),
+    with the gripper pointing straight down."""
     data, link6 = mujoco.MjData(model), model.body("link6").id
     q, dofs = [model.joint(n).qposadr[0] for n in JOINTS], [model.joint(n).dofadr[0] for n in JOINTS]
     data.qpos[q] = PHYSICS_POSES["overview"]["joints"]
@@ -200,7 +202,7 @@ def aim(model: mujoco.MjModel, point) -> list[float]:
         mujoco.mj_kinematics(model, data)
         mujoco.mj_comPos(model, data)
         axis = data.xmat[link6].reshape(3, 3)[:, 0]
-        tip = data.xpos[link6] + STYLUS_TIP * axis
+        tip = data.xpos[link6] + reach * axis
         error = np.concatenate([point - tip, 0.3 * np.cross(axis, down)])
         if np.abs(error).max() < 1e-5:
             break
@@ -208,9 +210,9 @@ def aim(model: mujoco.MjModel, point) -> list[float]:
         jacobian = np.vstack([moves, 0.3 * turns])[:, dofs]
         jacobian[:, [3, 5]] = 0.0                       # the two rolls stay at 0
         data.qpos[q] += jacobian.T @ np.linalg.solve(jacobian @ jacobian.T + 1e-5 * np.eye(6), error)
-    joints = data.qpos[q].tolist()
+    joints = [*data.qpos[q].tolist()[:5], roll]
     if np.abs(error).max() > 1e-4 or any(not low <= p <= high for p, low, high in zip(joints, *SIM_LIMITS)):
-        raise ValueError(f"the stylus can't reach {[round(float(v), 3) for v in point]} pointing straight down")
+        raise ValueError(f"the gripper can't reach {[round(float(v), 3) for v in point]} pointing straight down")
     return joints
 
 
@@ -224,6 +226,95 @@ def sophia_poses(model: mujoco.MjModel, board: dict, buttons=("rst", "fpga_rst",
             joints = aim(model, [x * inward, y * inward, z])
             poses[f"{pose}_{name}"] = {"joints": [round(p, 4) for p in joints], "gripper": 0.0}
     return poses
+
+
+class World:
+    """The model and its state, with the motors' behaviour, but no clock and no server: `PhysicsSim` runs one in real
+    time, k1_agent.experiments as fast as it can."""
+
+    CHANGED = ("body_pos", "body_quat", "qpos0", "geom_pos", "light_diffuse", "actuator_gainprm", "actuator_biasprm")
+
+    def __init__(self, objects: list[dict], wrist: sc.Wrist = sc.PHOTO_WRIST):
+        self.objects = objects
+        self.model = model = build_model(objects, wrist)
+        self.data = mujoco.MjData(model)
+        self.board = sophia.SophiaLake(model) if any(o["kind"] == "sophia" for o in objects) else None
+        self.holds_stylus = any(o["kind"] == "stylus" for o in objects)
+        # where the fingers stop: on the stylus, if there is one
+        self._closed = STYLUS_RADIUS - sc.FINGER_BASE[1] if self.holds_stylus else -FINGER_TRAVEL_M
+        self.q = [model.joint(n).qposadr[0] for n in JOINTS]
+        self.fingers = [model.joint(n).qposadr[0] for n in FINGERS]
+        self._dofs = [model.joint(n).dofadr[0] for n in JOINTS]
+        self._original = {name: getattr(model, name).copy() for name in self.CHANGED}
+        self._headlight = model.vis.headlight.ambient.copy(), model.vis.headlight.diffuse.copy()
+        self.change({})
+        self.place([0.0] * 6, 1.0)
+
+    def subject(self) -> dict | None:
+        """What an experiment moves around: the board, or else the first block."""
+        return next((o for o in self.objects if o["kind"] in ("sophia", "block")), None)
+
+    def change(self, change: dict):
+        """Make the world differ from the ideal one, for an experiment's trial. Everything not named is as built.
+        x, y (m) and yaw (rad): where the subject is; light, motors, friction: factors on the brightness, the
+        motors' stiffness and their friction; stylus: [y, z], how far its tip is off centre (m)."""
+        model = self.model
+        for name, value in self._original.items():
+            getattr(model, name)[:] = value
+        x, y, yaw = change.get("x", 0.0), change.get("y", 0.0), change.get("yaw", 0.0)
+        subject = self.subject()
+        self.moved = subject and {**subject, "yaw": subject.get("yaw", 0.0) + yaw,
+                                  "xyz": [subject["xyz"][0] + x, subject["xyz"][1] + y, subject["xyz"][2]]}
+        if subject and subject["kind"] == "sophia":
+            body, turn = model.body("sophia").id, self.moved["yaw"] - math.pi / 2
+            model.body_pos[body] = sophia.to_world(self.moved, 0, 0)
+            model.body_quat[body] = [math.cos(turn / 2), 0, 0, math.sin(turn / 2)]
+        elif subject:
+            start = model.jnt_qposadr[model.body(subject["name"]).jntadr[0]]
+            model.qpos0[start:start + 2] = self.moved["xyz"][:2]
+            model.qpos0[start + 3:start + 7] = [math.cos(self.moved["yaw"] / 2), 0, 0, math.sin(self.moved["yaw"] / 2)]
+        light, motors = change.get("light", 1.0), change.get("motors", 1.0)
+        model.light_diffuse[:] = self._original["light_diffuse"] * light
+        model.vis.headlight.ambient[:], model.vis.headlight.diffuse[:] = [v * light for v in self._headlight]
+        model.actuator_gainprm[:6, 0] *= motors
+        model.actuator_biasprm[:6, 1] *= motors
+        self._friction = [m[2] * change.get("friction", 1.0) for m in MOTORS]
+        if self.holds_stylus:
+            for name in ("stylus/shaft", "stylus/tip"):
+                model.geom_pos[model.geom(name).id, 1:] += change.get("stylus", (0.0, 0.0))
+
+    def place(self, joints, gripper: float):
+        """Everything back to its start, the arm at `joints`."""
+        mujoco.mj_resetData(self.model, self.data)
+        if self.board is not None:
+            self.board.reset()
+        self.gripper = gripper
+        self._finger_target = self._finger_goal()
+        self.data.qpos[self.q] = joints
+        self.data.qpos[self.fingers] = self._finger_target
+        self.target = list(joints)
+        self.power(True)
+        mujoco.mj_forward(self.model, self.data)
+
+    def power(self, on: bool):
+        self.powered = on
+        self.model.opt.disableactuator = 0 if on else 1 << 1        # actuator group 1: all of them
+        self.model.dof_frictionloss[self._dofs] = self._friction if on else [RELEASED_FRICTION] * 6
+
+    def joints(self) -> list[float]:
+        return self.data.qpos[self.q].tolist()
+
+    def _finger_goal(self) -> float:
+        return self._closed if self.holds_stylus else -FINGER_TRAVEL_M * (1.0 - self.gripper)
+
+    def step(self):
+        goal, step = self._finger_goal(), FINGER_SPEED * TIMESTEP
+        self._finger_target += min(max(goal - self._finger_target, -step), step)
+        self.data.ctrl[:6] = self.target
+        self.data.ctrl[6:8] = self._finger_target
+        mujoco.mj_step(self.model, self.data)
+        if self.board is not None:
+            self.board.step(self.data)
 
 
 class PhysicsSim(SimServer):
@@ -244,46 +335,46 @@ class PhysicsSim(SimServer):
         self._render_error: Exception | None = None
         self._reset_lock = threading.Lock()
         self._resetting = False                 # the arm holds still and ignores the controller
+        self._script = None                     # a recorded sequence that drives the arm instead (see play)
         self._load(scene)
         if self.page:
             self._add_arm_view()
-            if self.board is not None:
-                self._add_board_status()
+            self._add_board_status()
 
     def _load(self, scene):
-        objects = sc.Scene.from_spec(scene).objects
-        model = build_model(objects, self.wrist)
+        world = World(sc.Scene.from_spec(scene).objects, self.wrist)
         with self._lock:
-            self.model, self.data = model, mujoco.MjData(model)
-            kinds = {o["kind"] for o in objects}
-            self.board = sophia.SophiaLake(model) if "sophia" in kinds else None
-            self._closed = -FINGER_TRAVEL_M         # where the fingers stop: on the stylus, if there is one
-            self._holds_stylus = "stylus" in kinds
-            if self._holds_stylus:
-                self._closed = STYLUS_RADIUS - sc.FINGER_BASE[1]
-            self._loaded = scene
-            self._q = [model.joint(n).qposadr[0] for n in JOINTS]
-            self._fingers = [model.joint(n).qposadr[0] for n in FINGERS]
-            self._dofs = [model.joint(n).dofadr[0] for n in JOINTS]
-            self._place([0.0] * 6, 1.0)
+            self.world, self._loaded = world, scene
+            self.arm, self.gripper = world.joints(), world.gripper
 
-    def _place(self, joints, gripper: float):
-        """Everything back to its start, the arm at `joints`. Call with the lock held."""
-        mujoco.mj_resetData(self.model, self.data)
-        if self.board is not None:
-            self.board.reset()
-        self.arm, self.gripper = list(joints), gripper
-        self._finger_target = self._finger_goal()
-        self.data.qpos[self._q] = joints
-        self.data.qpos[self._fingers] = self._finger_target
-        self._target = list(joints)
-        self._power(True)
-        mujoco.mj_forward(self.model, self.data)
+    # what tests and tools look at
+    model = property(lambda self: self.world.model)
+    data = property(lambda self: self.world.data)
+    board = property(lambda self: self.world.board)
 
-    def _power(self, on: bool):
-        self._powered = on
-        self.model.opt.disableactuator = 0 if on else 1 << 1        # actuator group 1: all of them
-        self.model.dof_frictionloss[self._dofs] = [m[2] if on else RELEASED_FRICTION for m in MOTORS]
+    def switch_scene(self, scene: str):
+        """Another scene, with the poses that belong to it, on the running server."""
+        objects = sc.Scene.from_spec(scene).objects
+        board = next((o for o in objects if o["kind"] == "sophia"), None)
+        poses = sophia_poses(build_model(objects, self.wrist), board) if board else PHYSICS_POSES
+        self.poses.replace({name: {"gripper": None, **pose} for name, pose in poses.items()})
+        self.start_pose = poses["overview"]["joints"]
+        self.reset(self.start_pose, scene=scene)
+
+    def play(self, script) -> bool:
+        """Let `script` (experiments.Script) drive the arm, in step with the physics so that a replay repeats the
+        trial. Returns True when it finished, False if anyone pressed STOP or moved the arm."""
+        with self._lock:
+            self._script, self._script_steps, seq = script, 0, self.controller.goal_seq
+        while not script.done and self._running and self.controller.goal_seq == seq and self.controller.enabled:
+            time.sleep(0.05)
+        with self._lock:
+            self._script = None
+            self.controller.stop()
+            self.controller.set_enabled(False)          # it takes over again from where the arm is
+            self.controller.set_enabled(True)
+            self.world.power(True)
+        return script.done
 
     # ---- what the evaluations' simulator does with geometry, done with physics ----
 
@@ -292,13 +383,16 @@ class PhysicsSim(SimServer):
         threading.Thread(target=self._render_loop, daemon=True).start()
         return super().start()
 
-    def reset(self, joints=None, gripper: float = 1.0, enabled: bool = True, scene=None):
+    def reset(self, joints=None, gripper: float = 1.0, enabled: bool = True, scene=None, change: dict | None = None):
+        """As SimServer.reset; `change` makes the world differ from the ideal one (see World.change)."""
         if scene is not None and scene != self._loaded:
             self._load(scene)
         with self._reset_lock:
             with self._lock:
                 self._resetting = True          # or a move that was under way would pull the arm back
-                self._place(list(joints if joints is not None else [0.0] * 6), gripper)
+                self.world.change(change or {})
+                self.world.place(list(joints if joints is not None else [0.0] * 6), gripper)
+                self.arm, self.gripper = self.world.joints(), gripper
                 self._clear_faults()
             time.sleep(0.1)                     # a joint state from the new pose reaches the controller
             self.controller.set_enabled(False)
@@ -317,7 +411,7 @@ class PhysicsSim(SimServer):
             if now >= next_command:
                 next_command = max(next_command + COMMAND_PERIOD, now)
                 with self._lock:
-                    if not self._resetting:
+                    if not self._resetting and self._script is None:
                         self._command()
             clock = max(clock, now - MAX_CATCH_UP)
             with self._lock:
@@ -334,29 +428,25 @@ class PhysicsSim(SimServer):
     def _command(self):
         enabled = self.controller.enabled
         arm, gripper = self.controller.tick(COMMAND_PERIOD)
-        if enabled != self._powered:
-            self._power(enabled)
-            self._target = self.data.qpos[self._q].tolist()     # no jump when the motors come back
+        if enabled != self.world.powered:
+            self.world.power(enabled)
+            self.world.target = self.world.joints()             # no jump when the motors come back
         if arm is not None:
-            self._target = arm
+            self.world.target = arm
         if gripper is not None:
-            self.gripper = gripper
-
-    def _finger_goal(self) -> float:
-        return self._closed if self._holds_stylus else -FINGER_TRAVEL_M * (1.0 - self.gripper)
+            self.gripper = self.world.gripper = gripper
 
     def _step(self):
-        goal, step = self._finger_goal(), FINGER_SPEED * TIMESTEP
-        self._finger_target += min(max(goal - self._finger_target, -step), step)
-        self.data.ctrl[:6] = self._target
-        self.data.ctrl[6:8] = self._finger_target
-        mujoco.mj_step(self.model, self.data)
-        if self.board is not None:
-            self.board.step(self.data)
-        self.arm = self.data.qpos[self._q].tolist()
+        if self._script is not None and not self._script.done:
+            if self._script_steps % COMMAND_STEPS == 0:
+                self.world.target, self.world.gripper = self._script.tick()
+                self.gripper = self.world.gripper
+            self._script_steps += 1
+        self.world.step()
+        self.arm = self.world.joints()
 
     def _opening(self) -> float:
-        return min(max(1.0 + float(np.mean(self.data.qpos[self._fingers])) / FINGER_TRAVEL_M, 0.0), 1.0)
+        return min(max(1.0 + float(np.mean(self.data.qpos[self.world.fingers])) / FINGER_TRAVEL_M, 0.0), 1.0)
 
     def position(self, name: str) -> list[float]:
         """Where a block's centre is, in metres."""
@@ -366,7 +456,7 @@ class PhysicsSim(SimServer):
     def board_status(self) -> dict:
         """What the Sophia Lake has noticed: presses, forces, LEDs (see sophia.SophiaLake.status)."""
         with self._lock:
-            return self.board.status()
+            return self.board.status() if self.board is not None else {}
 
     def _unsupported(self, *args, **kwargs):
         raise NotImplementedError("this fault only exists in the simple simulator (k1_agent.sim)")
@@ -437,11 +527,14 @@ class PhysicsSim(SimServer):
         def board():
             return self.board_status()
 
-        self.add_to_page("""<p class="muted">board (simulator only; the AI does not see this)</p>
-<pre id="sim-board" style="white-space:pre-wrap"></pre>
+        self.add_to_page("""<div id="sim-board-card" hidden>
+<p class="muted">board (simulator only; the AI does not see this)</p>
+<pre id="sim-board" style="white-space:pre-wrap"></pre></div>
 <script>
 setInterval(async () => {
   const b = await (await fetch('/sim/board')).json();
+  document.getElementById('sim-board-card').hidden = !b.presses;
+  if (!b.presses) return;
   const pressed = Object.entries(b.presses).filter(([, n]) => n).map(([k, n]) => `${k} x${n}`);
   document.getElementById('sim-board').textContent = `chip: ${b.chip}\\nLEDs on: ${b.lit.join(', ') || 'none'}\\n` +
     `pressed: ${pressed.join(', ') || 'nothing yet'}\\nbumped into other parts: ${b.bumps}\\n` +

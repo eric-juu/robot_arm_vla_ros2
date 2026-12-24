@@ -90,6 +90,8 @@ def create_app(controller: ArmController, poses: PoseStore, enable_fn, config: W
                 return "agent"
         return None
 
+    app.state.token_role = token_role       # for pages the simulator adds to this app
+
     def is_authenticated(conn) -> bool:
         return token_role(conn) is not None
 

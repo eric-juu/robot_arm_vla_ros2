@@ -149,6 +149,12 @@ class K1Client:
         with self._cond:
             self._stopped = False
 
+    def request_stop(self):
+        """End the current task as if the operator had pressed STOP."""
+        with self._cond:
+            self._stopped = True
+            self._cond.notify_all()
+
     def next_message(self, predicate, timeout: float | None, stop_aware: bool = True) -> dict | None:
         """Take the oldest message from the web page (agent_prompt, agent_answer) matching predicate.
         Returns None on timeout; `timeout=None` waits forever. Raises on STOP when stop_aware."""

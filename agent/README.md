@@ -27,18 +27,28 @@ Keep the `-e`: the agent reads `config.yaml`, `AGENTS.md` and `skills/` from thi
 ## Trying it without the arm
 
 ```bash
-k1-agent sim                # or: k1-agent sim bench (a dev board with a reset button). Needs .[sim]
+k1-agent sim                # needs .[all,sim,physics]
 ```
 
-Open the printed link and sign in with `sim`. It is the real control page driving a simulated arm. To let an agent drive it, in another terminal: `K1_WEB_TOKEN=sim k1-agent --url http://127.0.0.1:8090 serve --allow-motion`.
+Open the printed link and sign in with `sim`. It is the real control page driving a simulated arm, and everything else happens on it:
+
+- **Scene** switches between the blocks, our Sophia Lake board and an empty table.
+- **Connect AI** signs in with a Claude or ChatGPT account (through Claude Code or Codex, which must be installed) or takes an API key, kept in memory only. Then type a task in the Agent card.
+- **Experiments** repeats one task many times while the board's position, the light, the motors or the stylus change a little, and says how often it worked. Saved poses and "perfect sight" run faster than real time, and any trial can be watched again. An AI runs live and uses your plan's limits or API credit on every trial. Experiments and results are JSON files in `~/.k1_agent/experiments`; Export and Import share them.
+
+The page only answers this computer's own browser, so it does not work through a tunnel.
 
 To pick up the red block by hand: **above_a**, **at_a**, drag the gripper slider to 0, **above_a**.
 
 Its wrist camera, fingers and grip are matched to a photo from the real arm (`PHOTO_WRIST` in `k1_agent/scene.py`; an estimate, not a calibration), so the picture shows how far open the gripper is. `k1-agent eval` keeps the URDF's camera, which doesn't see the fingers, so its results stay comparable.
 
-`k1-agent sim --physics mujoco` (needs `.[physics]`) puts real physics behind the same page: motors with limited strength that sag under load, gravity, and blocks held only by friction. The page also shows the whole arm. Which numbers are measured and which are guesses is at the top of `k1_agent/physics.py`.
+The simulator uses MuJoCo physics: motors with limited strength that sag under load, gravity, and blocks held only by friction. The page also shows the whole arm. Which numbers are measured and which are guesses is at the top of `k1_agent/physics.py`. `k1-agent sim --physics simple` is the simulator `k1-agent eval` uses, without gravity or the additions above; `k1-agent sim bench` (an invented dev board) only exists there.
 
-`k1-agent sim sophia` is the same with our dev board on the table (a [Sophia Lake](https://github.com/ucb-bar/Sophia-Lake) with an Albatross card) and a stylus in the gripper, because the fingers are too wide for its buttons. To press one, use the poses in order: `above_rst`, `near_rst`, `press_rst`, `near_rst`, `above_rst`. A panel on the page says what was pressed and which LEDs are on. What the LEDs mean is a guess; see the top of `k1_agent/sophia.py`.
+`k1-agent sim sophia` starts with our dev board on the table (a [Sophia Lake](https://github.com/ucb-bar/Sophia-Lake) with an Albatross card) and a stylus in the gripper, because the fingers are too wide for its buttons. To press one, use the poses in order: `above_rst`, `near_rst`, `press_rst`, `near_rst`, `above_rst`. A panel on the page says what was pressed and which LEDs are on. What the LEDs mean is a guess; see the top of `k1_agent/sophia.py`.
+
+### The public demo
+
+`k1-agent demo site` builds the same simulator as a page that needs no server: MuJoCo runs in the visitor's browser. It has the scenes and the experiments, but no AI. To look at it: `python -m http.server -d site 8000`. To publish it on GitHub Pages, once: in the repository's Settings, Pages, choose "GitHub Actions" as the source. Then, for every new version: Actions, "Publish the demo", Run workflow.
 
 ## Running a task
 

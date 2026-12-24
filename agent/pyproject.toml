@@ -26,4 +26,4 @@ k1-agent = "k1_agent.cli:main"
 packages = ["k1_agent", "k1_agent.providers"]
 
 [tool.setuptools.package-data]
-k1_agent = ["assets/*.jpg"]
+k1_agent = ["assets/*.jpg", "assets/studio/*", "assets/demo/*"]

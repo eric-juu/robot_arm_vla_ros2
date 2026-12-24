@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>K1 arm simulator</title>
+  <link rel="stylesheet" href="demo.css">
+  <script type="importmap">{"imports": {"three": "./vendor/three.module.js"}}</script>
+</head>
+<body>
+  <header>
+    <h1>K1 arm simulator</h1>
+    <label>Scene <select id="scene">
+      <option value="sophia">Sophia Lake board</option><option value="tabletop">Blocks</option></select></label>
+    <a href="https://github.com/eric-juu/robot_arm_vla_ros2">Code</a>
+  </header>
+  <main>
+    <section class="view">
+      <canvas id="view" aria-label="The simulated arm. Drag to look around. The inset is its wrist camera."></canvas>
+      <p id="loading" role="status">Loading the simulator (about 5 MB)…</p>
+      <p id="board" role="status"></p>
+    </section>
+    <section class="panel">
+      <form id="form">
+        <h2>Run an experiment</h2>
+        <p>The arm repeats one task while things change a little each time. How often does it still work?</p>
+        <div class="fields">
+          <label id="target-field">Button <select id="target"></select></label>
+          <label>Method <select id="who"><option value="taught">Saved poses (blind)</option><option value="exact">Perfect sight</option></select></label>
+          <label>Moved up to (mm) <input id="position_mm" type="number" min="0" max="40" step="0.5" value="2"></label>
+          <label>Turned up to (°) <input id="angle_deg" type="number" min="0" max="45" step="1" value="2"></label>
+          <label>Motor strength ± % <input id="motors" type="number" min="0" max="50" step="5" value="0"></label>
+          <label>Trials <input id="trials" type="number" min="1" max="500" value="20"></label>
+        </div>
+        <div class="row"><button class="primary" id="run">Run</button><button type="button" id="watch">Watch one trial</button>
+          <button type="button" id="stop" disabled>Stop</button></div>
+        <p id="status" role="status"></p>
+      </form>
+      <div id="result" hidden></div>
+      <div class="row small"><button type="button" id="export">Export experiment</button><button type="button" id="import">Import</button>
+        <input id="file" type="file" accept=".json,application/json" hidden></div>
+      <details><summary>Move the arm yourself</summary><div id="joints"></div><button type="button" id="reset">Reset the scene</button></details>
+      <p class="note">Physics by <a href="https://mujoco.org">MuJoCo</a>, running in your browser. The motors' strength and
+        friction, and what the board's lights mean, are partly guesses. Nothing you do here moves a real arm.</p>
+    </section>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

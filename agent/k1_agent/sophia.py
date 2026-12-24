@@ -71,7 +71,8 @@ def add_to(spec: mujoco.MjSpec, obj: dict, **contact):
     photo = Image.open(PHOTO).convert("RGB")
     yaw = obj.get("yaw", 0.0) - math.pi / 2             # the board's x is the world's -y
     body = spec.worldbody.add_body(name="sophia", pos=to_world(obj, 0, 0),
-                                   quat=[math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)])
+                                   quat=[math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)],
+                                   mocap=True)          # fixed, but an experiment can put it somewhere else
     box, cylinder = mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_CYLINDER
 
     def block(name, x0, x1, y0, y1, z0, z1, rgba=(0.06, 0.06, 0.07, 1), solid=True):

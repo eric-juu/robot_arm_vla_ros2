@@ -8,6 +8,7 @@ k1-agent command line.
     k1-agent login [--status]                          sign in to Claude Code (for --provider claude-code)
     k1-agent serve --allow-motion                      take tasks from the web page's prompt box
     k1-agent sim [SCENE]                               a simulated arm to drive in the browser (no arm, no ROS)
+    k1-agent demo [OUT]                                build the public demo page (GitHub Pages; no server, no AI)
     k1-agent eval run|preview|probes|incidents|perception|label|report|correlate ...
                                                        evaluate models (see evals/README.md)
 
@@ -19,6 +20,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 import time
 
 import yaml
@@ -34,7 +36,8 @@ from k1_agent.trace import Trace
 
 AGENT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CONFIG = os.path.join(AGENT_DIR, "config.yaml")
-DEFAULTS = {"runs_dir": "~/.k1_agent/runs", "results_dir": "~/.k1_agent/eval-results", "skills_dir": "skills",
+DEFAULTS = {"runs_dir": "~/.k1_agent/runs", "results_dir": "~/.k1_agent/eval-results",
+            "experiments_dir": "~/.k1_agent/experiments", "skills_dir": "skills",
             "profile": "teach"}
 
 
@@ -44,7 +47,7 @@ def load_config(path: str | None) -> dict:
         config = {**DEFAULTS, **(yaml.safe_load(f) or {})}
     config["config_path"] = os.path.abspath(path)
     base = os.path.dirname(config["config_path"])
-    for key in ("runs_dir", "skills_dir", "results_dir"):     # relative to the config file
+    for key in ("runs_dir", "skills_dir", "results_dir", "experiments_dir"):     # relative to the config file
         config[key] = os.path.normpath(os.path.join(base, os.path.expanduser(config[key])))
     return config
 
@@ -73,12 +76,19 @@ def make_toolbox(config, args, client, trace=None, operator=None) -> ArmToolbox:
                       profile=args.profile or config["profile"], program_timeout=config["program_timeout"])
 
 
+def default_physics(scene: str) -> str:
+    """Real physics when MuJoCo is installed, except for the one scene only the simple simulator has."""
+    from importlib.util import find_spec
+
+    return "simple" if scene == "bench" or (scene != "sophia" and find_spec("mujoco") is None) else "mujoco"
+
+
 def cmd_sim(config, args):
     try:
         from k1_agent.scene import PHOTO_WRIST, SCENES
         from k1_agent.sim import PHOTO_POSES, SimServer
         kind, poses = SimServer, PHOTO_POSES
-        physics = args.physics or ("mujoco" if args.scene == "sophia" else "simple")
+        physics = args.physics or default_physics(args.scene)
         if physics == "simple" and args.scene == "sophia":
             raise ValueError("the sophia scene needs --physics mujoco")
         if physics == "mujoco":
@@ -90,12 +100,27 @@ def cmd_sim(config, args):
                    wrist=PHOTO_WRIST, poses=poses)
     except ModuleNotFoundError as e:
         raise ValueError(f"{e}; install the simulator with: pip install -e \".[sim,physics]\"") from e
+    studio = None
+    if physics == "mujoco":
+        from k1_agent.studio import add_studio
+        studio = add_studio(sim, config)
     with sim:
         sim.start_pose = sim.poses.get("overview")["joints"]
         sim.reset(sim.start_pose)
         print(f"Simulated arm ({args.scene}): {sim.url}   token: {sim.token}   Ctrl+C to stop", flush=True)
+        if studio is not None:
+            threading.Thread(target=studio.ai.refresh, daemon=True).start()     # asks who is signed in; takes a while
         while True:
             time.sleep(1)
+
+
+def cmd_demo(config, args):
+    try:
+        from k1_agent.demo import build
+    except ModuleNotFoundError as e:
+        raise ValueError(f"{e}; install the simulator with: pip install -e \".[sim,physics]\"") from e
+    build(args.out)
+    print(f"built {args.out}. To look at it: python -m http.server -d {args.out} 8000, then http://127.0.0.1:8000")
 
 
 def cmd_observe(config, args):
@@ -537,9 +562,12 @@ def main(argv=None):
     p.add_argument("scene", nargs="?", default="tabletop", help="tabletop (default), bench, sophia (our dev board) or empty")
     p.add_argument("--physics", choices=["simple", "mujoco"],
                    help="mujoco: gravity, motors and friction, and a view of the whole arm (needs .[physics]); "
-                        "the default for sophia, otherwise simple")
+                        "the default if it is installed, except for bench")
     p.add_argument("--port", type=int, default=8090)
     p.add_argument("--token", default="sim", help="what to sign in with (default sim)")
+
+    p = sub.add_parser("demo", help="build the public demo: the physics simulator as a page without a server")
+    p.add_argument("out", nargs="?", default="site", help="the folder to write it to (default site)")
 
     add_eval_args(sub)
 
@@ -549,7 +577,7 @@ def main(argv=None):
     config = load_config(args.config)
     try:
         commands = {"observe": cmd_observe, "run": cmd_run, "serve": cmd_serve, "login": cmd_login,
-                    "skills": cmd_skills, "mcp": cmd_mcp, "eval": cmd_eval, "sim": cmd_sim}
+                    "skills": cmd_skills, "mcp": cmd_mcp, "demo": cmd_demo, "eval": cmd_eval, "sim": cmd_sim}
         return commands[args.command](config, args) or 0
     except (K1Error, ValueError, ClaudeCodeError, CodexError, EvalError) as e:
         print(f"error: {e}", file=sys.stderr)
