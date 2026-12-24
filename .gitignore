@@ -174,3 +174,6 @@ agent/evals/results/
 build/
 install/
 log/
+
+# k1-agent demo
+site/

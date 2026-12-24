@@ -1,0 +1,31 @@
+# Builds the simulator demo (agent/k1_agent/demo.py) and publishes it on GitHub Pages. Only runs when started by hand:
+# Actions > "Publish the demo" > Run workflow. Needs Settings > Pages > Source: GitHub Actions.
+name: Publish the demo
+on: workflow_dispatch
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency: demo
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e "./agent[sim,physics]" mujoco==4.2.0
+      - run: k1-agent demo site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+          include-hidden-files: true
+      - id: deploy
+        uses: actions/deploy-pages@v4
