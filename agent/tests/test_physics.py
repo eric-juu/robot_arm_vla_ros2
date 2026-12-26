@@ -1,5 +1,6 @@
 """The MuJoCo simulator (`k1-agent sim --physics mujoco`), driven through the real k1_web server."""
 import io
+import os
 import time
 import urllib.request
 
@@ -137,3 +138,22 @@ def test_the_camera_shows_what_a_trial_moved(scene):
         again = brightness(sim)
     assert sum(abs(a - b) for a, b in zip(before, after)) / len(before) > 5
     assert sum(abs(a - b) for a, b in zip(before, again)) / len(before) < 2
+
+
+def test_the_skill_presses_a_button_of_a_moved_board_and_checks_the_lights():
+    from k1_agent.skills import SkillLibrary
+    from k1_agent.tools import ArmToolbox
+
+    with PhysicsSim("sophia", token="sim") as sim, K1Client(sim.url, "sim") as client:
+        skills = SkillLibrary(os.path.join(os.path.dirname(__file__), "..", "skills"))
+        box = ArmToolbox(Primitives(client, allow_motion=True), skills)
+        sim.reset(OVERVIEW, change={"x": 0.012, "y": -0.008, "yaw": 0.15})
+        client.wait_for(lambda s: s.get("ready"), 3, after_seq=client.state_seq)
+        assert not box.run_skill("press-moved-button")["returned"]["ok"]        # it doesn't know which button
+        for name, press in (("rst", "confirmed"), ("sw1", "confirmed")):        # the reset starts the chip
+            assert box.go_pose("above_" + name)["ok"]
+            said = box.run_skill("press-moved-button")["returned"]
+            assert (said["ok"], said["button"], said["press"]) == (True, name, press), said
+        with sim._lock:
+            assert {k: n for k, n in sim.world.board.presses.items() if n} == {"rst": 1, "sw1": 1}
+    assert (said["moved_x_mm"], said["moved_y_mm"]) == pytest.approx((12, -8), abs=0.6)

@@ -1,5 +1,5 @@
 """Finds the dev board in the wrist camera's picture and presses the button whose saved pose above_<button> the arm is
-at, wherever the board is now. Looks and calculates; no AI, and nothing the simulator knows. See the .md file."""
+at, wherever the board is now. Then checks the board's lights. No AI, and nothing the simulator knows. See the .md."""
 import math
 
 # ---- numbers to measure again on another arm, camera or bench ----
@@ -41,6 +41,16 @@ PARTS = [(20.5, 96.0, 33.3, 40.0, 5.2), (22.2, 93.5, -1.0, 33.4, 4.2), (63.4, 83
          (58.0, 73.4, 50.3, 70.0, 6.5), (76.0, 91.4, 50.3, 70.0, 6.5)]
 SURFACE = 12.0                      # the board's top above the table
 MOST_MM, MOST_DEG, LEAST_MATCH, GOOD_MATCH = 30.0, 30.0, 0.58, 0.65
+# the buttons, and the lights that show what the chip (soc) and the FPGA do: a red and a green one in each package
+BUTTONS = {"sw1": (60.7, 46.5), "sw2": (65.4, 46.5), "sw3": (70.1, 46.5), "sw4": (74.9, 46.5), "fpga_rst": (76.1, 42.0),
+           "rst": (7.2, 37.7), "sw8": (83.7, 45.7), "sw9": (87.9, 45.7)}
+LIGHTS = {"soc_a_red": (39.99, 43.485), "soc_a_green": (41.39, 43.485), "soc_b_red": (44.94, 43.485),
+          "soc_b_green": (46.34, 43.485), "fpga_a_red": (91.3, 44.882), "fpga_a_green": (92.7, 44.882),
+          "fpga_b_red": (96.13, 44.882), "fpga_b_green": (97.53, 44.882)}
+# how strong a light's colour is: off up to the first number, on from the second. Measured: red off up to 9, on from 26;
+# green off up to 19 (33 beside a lit red one), on from 31 in one look, but rarely below 40
+DARK_LIT = {"red": (13, 20), "green": (24, 42)}
+CLOSER, LEAN = (45.0, 40.0), 0.3    # to see the lights: the tip this far short of them and this high (mm), leaning
 # the joints: where each is from the one before it (m), and what it turns around
 CHAIN = [((0.045, 0, 0.07), "z"), ((0, -0.0001, 0.055), "y"), ((0.033, -0.0001, 0.179), "y"), ((0.0845, 0, 0), "x"),
          ((0.08435, 0.00065, 0), "y"), ((0.061387, 0, 0), "x")]
@@ -76,15 +86,16 @@ def tip(joints):
     return [1000 * v for v in ahead(r, t, (STYLUS, 0, 0))], [row[0] for row in r]
 
 
-def reach(start, goal):
-    """The joints that put the tip at `goal` (mm), pointing straight down, starting from the joints `start`."""
+def reach(start, goal, lean=0.0):
+    """The joints that put the tip at `goal` (mm), starting from the joints `start`, and pointing
+    straight down or leaning outwards (`lean` is the sine of that angle)."""
     joints, used = list(start), (0, 1, 2, 4)
 
     def error(q):
         point, along = tip(q)
         flat = math.hypot(point[0] - 45, point[1])
         sideways = along[0] * (point[0] - 45) / flat + along[1] * point[1] / flat
-        return [goal[k] - point[k] for k in range(3)] + [-100 * sideways]
+        return [goal[k] - point[k] for k in range(3)] + [100 * (lean - sideways)]
     for _ in range(12):
         e = error(joints)
         if max(abs(v) for v in e) < 0.005:
@@ -152,17 +163,70 @@ def picture(k1):
     return sums
 
 
+def camera(joints):
+    """Where the camera is (mm), and its directions right, down and ahead, in the arm's frame."""
+    r, t = wrist(joints)
+    c, s = math.cos(TILT), math.sin(TILT)
+    return ([1000 * v for v in ahead(r, t, CAMERA)], [-row[1] for row in r], [-c * row[2] - s * row[0] for row in r],
+            [c * row[0] - s * row[2] for row in r])
+
+
+def colors(k1, joints, place, names):
+    """How strong the colour of each light is in the picture: {name: strength}, or None if one isn't in view."""
+    eye, right, down, out = camera(joints)
+    found = {}
+    for name in names:
+        point = [a - b for a, b in zip((*to_table(place, *LIGHTS[name]), SURFACE + 1.1), eye)]
+        depth = sum(a * b for a, b in zip(out, point))
+        u = int(320 + FOCAL * sum(a * b for a, b in zip(right, point)) / depth)
+        v = int(240 + FOCAL * sum(a * b for a, b in zip(down, point)) / depth)
+        part = k1.color_region(u - 2, v - 2, u + 3, v + 3)
+        if not part["ok"] or len(part["pixels"]) != 25:
+            return None
+        a, b = (0, 1) if name.endswith("red") else (1, 2)       # red has more red than green, green more green than blue
+        color = [p[a] - p[b] for p in part["pixels"]]
+        found[name] = max(sum(color[5 * (y + m) + x + n] for m in range(3) for n in range(3)) / 9
+                          for y in range(3) for x in range(3))
+    return found
+
+
+def lit(looks):
+    """Which lights are on, or None if it isn't clear. The stronger of two looks counts: the picture's compression
+    sometimes washes out such a small spot."""
+    if None in looks:
+        return None
+    on = []
+    for name in looks[0]:                                       # each red one comes before its green neighbour
+        dark, bright = DARK_LIT[name.split("_")[-1]]
+        if name.replace("green", "red") in on:
+            dark = 36                                           # it colours its neighbour a little
+        strength = max(look[name] for look in looks)
+        if strength >= bright:
+            on.append(name)
+        elif strength > dark:
+            return None
+    return on
+
+
+def verdict(button, before, after):
+    """Did the press work, as far as the lights can tell?"""
+    if before is None or after is None:
+        return "can't tell"
+    if before != after:
+        return "confirmed"
+    if button == "rst" and not after:               # after a reset one is always on
+        return "missed"
+    if button in ("sw1", "sw2", "sw3", "sw4") and before:       # each switches a light while the chip runs
+        return "missed"
+    return "missed" if button in ("sw8", "sw9") else "can't tell"
+
+
 def find_board(k1, joints):
     """Where the board is, and how well the picture matches the map there (1 is perfect)."""
     sums = picture(k1)
     if sums is None:
         return None, 0.0
-    r, t = wrist(joints)
-    c, s = math.cos(TILT), math.sin(TILT)
-    right = [-row[1] for row in r]
-    down = [-c * row[2] - s * row[0] for row in r]
-    out = [c * row[0] - s * row[2] for row in r]
-    eye = [1000 * v for v in ahead(r, t, CAMERA)]
+    eye, right, down, out = camera(joints)
     maps = {2: points(0), 8: points(1)}         # half the width of the blur in pixels -> the map to compare with
 
     def match(place, blur=2, every=1):
@@ -252,11 +316,32 @@ def run(k1):
     k1.note("press-moved-button: board moved " + str(report))
 
     # the same point of the board, where it is now
+    on_board = (x, y)
     x, y = to_table([a + b - c for a, b, c in zip((280.0, 0.0, 0.0), place, USUAL)], x, y)
     poses = [reach(saved, (x, y, point[2] + h - ABOVE)) for h in (ABOVE, NEAR, PRESS)]
     if None in poses:
         return refuse("the button is out of reach")
     above, near, press = poses
+    button = min(BUTTONS, key=lambda b: math.dist(BUTTONS[b], on_board))
+    names = [n for n in LIGHTS if n.startswith("fpga" if button in ("fpga_rst", "sw8", "sw9") else "soc")]
+    spot = to_table(place, *[sum(LIGHTS[n][k] for n in names) / len(names) for k in (0, 1)])
+    short = 1 - CLOSER[0] / math.hypot(spot[0] - 45, spot[1])
+    closer = reach(above, (45 + (spot[0] - 45) * short, spot[1] * short, SURFACE + 1.6 + CLOSER[1]), LEAN)
+
+    def check():
+        """The lights from close by; the arm always comes from above the button, so that both pictures are alike."""
+        looks = []
+        for shift in (0.0, 0.012):                              # rad: moves the picture by a few pixels
+            if closer is None or not go([p + shift * (n in (0, 4)) for n, p in enumerate(closer)])["ok"]:
+                return None
+            k1.wait(1.0)
+            seen = k1.observe()["joints"]
+            looks.append(colors(k1, [seen[n] for n in NAMES], place, names))
+        return lit(looks)
+
+    if not go(above)["ok"]:
+        return {**refuse("something is in the way"), **report}
+    before = check()
     for joints in (above, near):
         if not go(joints)["ok"]:
             go(above)
@@ -266,4 +351,9 @@ def run(k1):
     k1.wait(0.4)
     go(near)
     back = go(above)
+    after = check() if back["ok"] else None
+    report.update(button=button, press=verdict(button, before, after), lights_before=before, lights_after=after)
+    k1.note("press-moved-button: " + button + " " + report["press"])
+    if report["press"] == "missed":
+        return {"ok": False, "reason": "the lights show that the press missed", "pushed": True, **report}
     return {"ok": back["ok"], "pushed": True, **report}
