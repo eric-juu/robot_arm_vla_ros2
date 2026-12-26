@@ -501,6 +501,7 @@ class PhysicsSim(SimServer):
                         model, data = self.model, mujoco.MjData(self.model)
                         renderer = mujoco.Renderer(model, sc.HEIGHT, sc.WIDTH)
                     data.qpos[:] = self.data.qpos
+                    data.mocap_pos[:], data.mocap_quat[:] = self.data.mocap_pos, self.data.mocap_quat     # the board
                     taken = time.monotonic()
                 mujoco.mj_kinematics(model, data)
                 mujoco.mj_camlight(model, data)

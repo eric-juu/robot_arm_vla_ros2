@@ -119,3 +119,21 @@ def test_it_keeps_real_time_while_both_videos_run(arm):
 def test_a_scene_it_cannot_build_says_so():
     with pytest.raises(ValueError, match="--physics simple"):
         build_model(SCENES["bench"])
+
+
+@pytest.mark.parametrize("scene", ["sophia", "tabletop"])
+def test_the_camera_shows_what_a_trial_moved(scene):
+    """Also when the camera was already drawing before the move, as in the Lab."""
+    def brightness(sim):
+        time.sleep(0.5)                     # longer than a picture is kept
+        return vision.gray_region(sim.image("wrist")[1], 150, 80, 350, 180)["pixels"]
+
+    with PhysicsSim(scene) as sim:
+        sim.reset(OVERVIEW)
+        before = brightness(sim)
+        sim.reset(OVERVIEW, change={"x": 0.02, "y": 0.01, "yaw": 0.3})
+        after = brightness(sim)
+        sim.reset(OVERVIEW)
+        again = brightness(sim)
+    assert sum(abs(a - b) for a, b in zip(before, after)) / len(before) > 5
+    assert sum(abs(a - b) for a, b in zip(before, again)) / len(before) < 2
