@@ -51,11 +51,23 @@ def find_color(jpeg: bytes, color: str, min_pixels: int = 20) -> list[dict]:
 
 def gray_region(jpeg: bytes, left: int, top: int, right: int, bottom: int) -> dict:
     """Brightness of a box, clipped to the frame: width, height and the pixels row by row."""
-    img = _open(jpeg).convert("L")
+    img = _box(jpeg, "L", left, top, right, bottom)
+    return {"width": img.width, "height": img.height, "pixels": list(img.tobytes())}
+
+
+def color_region(jpeg: bytes, left: int, top: int, right: int, bottom: int) -> dict:
+    """The same with each pixel as [red, green, blue]."""
+    img = _box(jpeg, "RGB", left, top, right, bottom)
+    data = img.tobytes()
+    return {"width": img.width, "height": img.height, "pixels": [list(data[i:i + 3]) for i in range(0, len(data), 3)]}
+
+
+def _box(jpeg: bytes, mode: str, left: int, top: int, right: int, bottom: int):
+    img = _open(jpeg).convert(mode)
     box = (max(left, 0), max(top, 0), min(right, img.width), min(bottom, img.height))
     width, height = box[2] - box[0], box[3] - box[1]
     if width <= 0 or height <= 0:
         raise ValueError(f"the box is outside the {img.width}x{img.height} frame")
     if width * height > MAX_REGION_PIXELS:
         raise ValueError(f"the box has {width * height} pixels, the most is {MAX_REGION_PIXELS}")
-    return {"width": width, "height": height, "pixels": list(img.crop(box).tobytes())}
+    return img.crop(box)

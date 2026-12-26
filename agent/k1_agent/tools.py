@@ -30,7 +30,7 @@ from k1_agent.providers.base import ToolSpec
 PROFILES = ("teach", "operate")
 TEACH_ONLY = ("teach",)
 MOTION_TOOLS = {"move_joints", "move_joint_delta", "go_pose", "go_home", "set_gripper"}
-PROGRAM_EYES = ["find_color", "gray_region"]    # programs can't see images; a model on the tools is shown the frames
+PROGRAM_EYES = ["find_color", "gray_region", "color_region"]    # programs can't see images; a model on the tools is shown the frames
 
 Joint = Literal[tuple(ARM_JOINTS)]
 Timeout = Annotated[float, Field(description="seconds to wait for the move to finish", gt=0, le=30)]

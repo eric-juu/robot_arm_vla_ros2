@@ -206,6 +206,17 @@ class Primitives:
         except ValueError as e:
             return fail("bad_arguments", str(e))
 
+    @primitive(frame=True)
+    def color_region(self, left: int, top: int, right: int, bottom: int) -> dict:
+        """As gray_region, but each pixel is [red, green, blue] (0-255)."""
+        image = self._snapshot()
+        if image is None:
+            return fail("no_frame", "the camera has no frame")
+        try:
+            return {"ok": True, **vision.color_region(image, int(left), int(top), int(right), int(bottom)), "image": image}
+        except ValueError as e:
+            return fail("bad_arguments", str(e))
+
     @primitive(frame=True, motion=True)
     def move_joints(self, positions, timeout: float | None = None) -> dict:
         """Move to absolute joint angles (rad). `positions` is 6 numbers or {joint: angle} for some joints."""

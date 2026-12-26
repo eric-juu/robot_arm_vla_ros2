@@ -60,6 +60,12 @@ def test_programs_measure_the_camera_and_models_see_the_same_tools(k1, live_serv
     assert not any("pixels" in e["result"] for e in trace.entries)      # the frame is saved instead
     assert [e["frame"] for e in trace.entries if e["name"] == "gray_region"][0]
 
+    result = box.run_program("def run(k1):\n    return [k1.color_region(12, 22, 16, 24), k1.color_region(9, 9, 9, 9)['error']]\n")
+    assert result.ok, result.error
+    part, outside = result.returned
+    assert (part["width"], part["height"], len(part["pixels"]), outside) == (4, 2, 8, "bad_arguments")
+    assert part["pixels"][0] == pytest.approx([230, 200, 40], abs=12)
+
 
 def test_bad_calls_get_typed_errors(k1):
     toolbox = ArmToolbox(Primitives(k1, allow_motion=True), None)

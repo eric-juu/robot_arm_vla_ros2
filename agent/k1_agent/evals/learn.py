@@ -60,7 +60,7 @@ starting with an underscore. It gets at most {steps} motion calls and {timeout} 
 a dict with "ok"; a failure has "error" and "message". gray_region's pixels are for the program to compare.
 {api}
 find_color's colours: {colors}.
-Neither you nor the program can view camera images: measure them with find_color and gray_region. What the program
+Neither you nor the program can view camera images: measure them with find_color, gray_region and color_region. What the program
 prints comes back to you for failed cases, so print the measurements you want to see.
 
 `run` must return {{"success": bool, "summary": str}}. success means the job is finished. The summary must end with the

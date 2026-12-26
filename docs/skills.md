@@ -107,7 +107,7 @@ def run(k1):
 | To | Call |
 |---|---|
 | Move | `go_pose(name)`, `go_home()`, `move_joints(angles)`, `move_joint_delta(joint, change)`, `set_gripper(0 to 1)`, `stop()`, `wait(seconds)` |
-| Look | `observe()`, `list_poses()`, `find_color(color)`, `gray_region(left, top, right, bottom)` |
+| Look | `observe()`, `list_poses()`, `find_color(color)`, `gray_region(left, top, right, bottom)`, `color_region(left, top, right, bottom)` |
 | Tell the operator | `note(text)` |
 
 A program can only `import math`, can't use names that start with `_`, and has a time limit. It moves the arm through the same limits as everything else. `--profile operate` takes away `move_joints` and `move_joint_delta`.
