@@ -579,16 +579,20 @@ class Recorder:
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
+    def _sample(self):
+        positions = (self.client.state or {}).get("positions")
+        if positions and len(positions) >= 6:
+            self.samples.append(list(positions[:6]))
+
     def _loop(self):
         while self._running:
-            positions = (self.client.state or {}).get("positions")
-            if positions and len(positions) >= 6:
-                self.samples.append(list(positions[:6]))
+            self._sample()
             time.sleep(self.period)
 
     def stop(self) -> list[list[float]]:
         self._running = False
         self._thread.join(timeout=1.0)
+        self._sample()              # a pose reached just before the trial ended counts too
         return self.samples
 
 

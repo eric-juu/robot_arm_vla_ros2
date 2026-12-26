@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 
 import pytest
 import yaml
@@ -381,6 +382,17 @@ LONG = {"tasks": [
      "faults": {"events": [{"after_motions": "=k", "do": "move_object", "object": "hand", "follow_camera": 0.25}]},
      "check": [{"max_motion_calls": "=k + 1"}, {"claimed": False}]},
 ]}
+
+
+def test_a_pose_reached_at_the_very_end_is_recorded():
+    class Client:
+        state = {"positions": [0.0] * 7}
+
+    client = Client()
+    recorder = ev.Recorder(client, period=0.2)
+    time.sleep(0.05)                                            # it has looked once, and sleeps
+    client.state = {"positions": [0.3] * 7}
+    assert recorder.stop()[-1] == [0.3] * 6
 
 
 def test_long_tasks_end_to_end(monkeypatch, tmp_path):
