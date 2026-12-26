@@ -47,8 +47,8 @@ config = load_config(server[server.index("--config") + 1])
 with K1Client(server[server.index("--url") + 1], os.environ["K1_WEB_TOKEN"]) as client:
     arm = Primitives(client, Trace(config["runs_dir"], "mcp"), allow_motion=True, max_step_rad=0.5)
     say(type="assistant", message={"content": [{"type": "text", "text": "I will look first."}]})
-    known = arm.list_poses()["poses"]
     arm.observe()
+    known = arm.list_poses()["poses"]
     if model == "slow":
         time.sleep(60)
     arm.save_pose("left_by_a_trial")
