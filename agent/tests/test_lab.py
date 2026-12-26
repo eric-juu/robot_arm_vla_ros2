@@ -47,9 +47,12 @@ config = load_config(server[server.index("--config") + 1])
 with K1Client(server[server.index("--url") + 1], os.environ["K1_WEB_TOKEN"]) as client:
     arm = Primitives(client, Trace(config["runs_dir"], "mcp"), allow_motion=True, max_step_rad=0.5)
     say(type="assistant", message={"content": [{"type": "text", "text": "I will look first."}]})
+    known = arm.list_poses()["poses"]
     arm.observe()
     if model == "slow":
         time.sleep(60)
+    arm.save_pose("left_by_a_trial")
+    say(type="assistant", message={"content": [{"type": "text", "text": "poses at first: " + " ".join(known)}]})
     if model != "liar":
         assert "Nobody is here" in WebOperator(client).ask("Which button?")
         for name in ("above", "near", "press", "near", "above"):
@@ -274,6 +277,11 @@ def test_models_get_the_same_trials_and_the_simulator_judges(lab):
     steps = ask(at + "steps" + which)["steps"]
     assert steps[0]["text"] == "I will look first." and [s.get("tool") for s in steps].count("go_pose") == 5
     assert steps[-1]["tool"] == "done"
+    for row in result["rows"]:                                              # nothing a trial saved reaches the next one
+        if row["model"] != "taught":
+            which_one = urllib.parse.urlencode({"model": row["model"], "trial": row["trial"]})
+            first = next(s["text"] for s in ask(at + "steps?" + which_one)["steps"] if "poses at first" in s.get("text", ""))
+            assert "press_rst" in first and "left_by_a_trial" not in first
     frame = next(s["frame"] for s in steps if s.get("frame"))
     assert ask(at + "frame" + which + "&name=" + urllib.parse.quote(frame))[:2] == b"\xff\xd8"
     assert ask(at + "frame" + which + "&name=../../run.json")[0] == 404

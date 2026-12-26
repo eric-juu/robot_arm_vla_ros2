@@ -270,6 +270,7 @@ class Lab:
                                   allow_enable=False, max_steps=None, attempts=None)
         began = time.monotonic()
         try:
+            sim.poses.forget_saved()            # poses that an AI saved in an earlier trial
             sim.reset(sim.start_pose, change=change)
             sim.controller.set_gripper(1.0)
             client.clear_stopped()

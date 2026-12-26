@@ -38,7 +38,8 @@ class PoseStore:
         self.user_path = os.path.expanduser(user_path) if user_path else ""
         self._lock = threading.Lock()
         self._user = _read(self.user_path)
-        self._poses = {**_read(defaults_path), **self._user}
+        self._defaults = _read(defaults_path)
+        self._poses = {**self._defaults, **self._user}
 
     def names(self) -> list[str]:
         with self._lock:
@@ -53,7 +54,16 @@ class PoseStore:
     def replace(self, poses: dict):
         """Other default poses (the simulator changed its scene). Poses the user saved stay."""
         with self._lock:
+            self._defaults = dict(poses)
             self._poses = {**poses, **self._user}
+
+    def forget_saved(self):
+        """Back to the default poses, for the simulator: what one trial saved must not help the next. Removes the
+        user file, so never call it on the real arm's store."""
+        with self._lock:
+            self._user, self._poses = {}, dict(self._defaults)
+            if self.user_path and os.path.exists(self.user_path):
+                os.remove(self.user_path)
 
     def save(self, name: str, joints, gripper: float | None):
         if not isinstance(name, str) or not POSE_NAME_RE.match(name):
