@@ -12,6 +12,7 @@ const VARY = {      // setting -> [label, unit shown, what the page's number is 
 const BASELINES = {taught: ["Saved poses", "no AI, free: repeats recorded moves, blind"], exact: ["Perfect sight", "no AI, free: the best that seeing could do"]};
 const TOOLS = {"claude-code": "Claude Code", codex: "Codex", anthropic: "API", openai: "API", gemini: "API"};
 let library = null, state = null, editing = null, shown = null, run = null, picked = null, extra = [], wasBusy = false;
+let benchRun = null;                                    // the self-running test on show
 let suiteForm = false, tasks = [], suiteRun = null;     // the form edits a suite, its tasks; the suite's run on show
 
 function el(tag, props = {}, ...children) {
@@ -58,6 +59,7 @@ async function poll() {
     if (suiteRun && !$("suite-result").hidden && (busy && lab.suite === suiteRun.id || wasBusy && !busy && lab.last_suite === suiteRun.id)) await showSuite(suiteRun.id, true);
     if (shown && run && run.suite && (busy && lab.suite === run.suite || wasBusy && !busy && lab.last_suite === run.suite)) await showRun(shown, true);
     if (shown && ((busy || wasBusy) && lab.run === shown || wasBusy && !busy && shown === lab.last)) await showRun(shown, true);
+    if (benchRun && !$("bench-result").hidden && (busy && lab.bench === benchRun.id || wasBusy && !busy && lab.last_bench === benchRun.id)) await showBench(benchRun.id, true);
     updateRunButton();
     wasBusy = busy;
   } catch (e) {
@@ -88,9 +90,11 @@ function renderLists() {
   const runs = [...library.runs, ...library.suite_runs.map((r) => ({...r, isSuite: true}))].sort((a, b) => a.id < b.id ? 1 : -1);
   $("runs").replaceChildren(...runs.map((r) => item(r.name, `${r.started}, ${r.done === r.total ? "finished" : `${r.done} of ${r.total} trials`}`,
     r.id === onShow, () => r.isSuite ? showSuite(r.id) : showRun(r.id))));
+  $("benches").replaceChildren(...library.benches.map((b) => item(benchName(b), `${b.started}, ${b.status}`,
+    !$("bench-result").hidden && !!benchRun && benchRun.id === b.id, () => showBench(b.id))));
   if (!runs.length) $("runs").append(el("li", {className: "muted", textContent: "none yet"}));
 }
-function show(id) { for (const part of ["form", "result", "suite-result", "empty"]) $(part).hidden = part !== id; }
+function show(id) { for (const part of ["form", "result", "suite-result", "bench-form", "bench-result", "failures", "empty"]) $(part).hidden = part !== id; }
 
 // ---- designing ----
 
@@ -121,6 +125,7 @@ function updateRunButton() {
   $("trials").max = ai ? library.max_ai_trials : library.max_trials;
   $("ai-limits").hidden = $("ai-note").hidden = !ai;
   $("run").textContent = ai ? `Run (${ai * trials} AI trial${ai * trials === 1 ? "" : "s"})` : "Run";
+  $("b-run").disabled = !!state && state.lab.state !== "idle";
   $("run").disabled = !models.length || suiteForm && !tasks.length || !!state && state.lab.state !== "idle";
 }
 $("form").addEventListener("input", updateRunButton);
@@ -450,10 +455,87 @@ function renderLive(place, live) {
     place.append(box);
   }
   live.forEach((now, i) => {
-    const text = now.model ? `${place.id === "s-live" ? `${now.task}: ` : ""}${oneName(now.model)}, trial ${now.trial + 1}. Left: the whole arm. Right: what the AI sees.` : "Getting ready…";
+    const text = now.bench ? "Left: the whole arm. Right: the wrist camera, all that the test can see." : now.model ? `${place.id === "s-live" ? `${now.task}: ` : ""}${oneName(now.model)}, trial ${now.trial + 1}. Left: the whole arm. Right: what the AI sees.` : "Getting ready…";
     const p = place.children[i].firstChild;
     if (p.textContent !== text) p.textContent = text;
   });
 }
+
+// ---- tests that run by themselves, and what keeps failing ----
+
+const benchName = (b) => (b.kind === "board" ? "Sophia Lake" : "Block practice") + (b.fault ? ` (${b.fault.replace("_", " ")})` : "");
+
+$("new-bench").addEventListener("click", () => {
+  shown = null;
+  if (!$("b-fault").options.length) $("b-fault").replaceChildren(new Option("none: a healthy board", ""), ...Object.entries(library.faults).map(([k, v]) => new Option(v, k)));
+  $("b-rounds").max = library.max_rounds;
+  $("b-error").textContent = "";
+  show("bench-form");
+  renderLists();
+  scrollTo(0, 0);
+});
+$("b-kind").addEventListener("change", () => {
+  const blocks = $("b-kind").value === "blocks";
+  $("b-fault-field").hidden = blocks;
+  $("b-rounds-field").hidden = !blocks;
+});
+$("b-run").addEventListener("click", async () => {
+  const kind = $("b-kind").value;
+  $("b-run").disabled = true;
+  $("b-error").textContent = "";
+  try {
+    const {id} = await act("run-bench", {kind, seed: +$("b-seed").value, ...(kind === "board" ? {fault: $("b-fault").value} : {rounds: +$("b-rounds").value})});
+    await loadLibrary();
+    await showBench(id);
+  } catch (e) { $("b-error").textContent = e.message; }
+  updateRunButton();
+});
+
+async function showBench(id, again) {
+  const next = await call(`bench/${id}`);
+  if (again && ($("bench-result").hidden || benchRun.id !== id)) return;
+  shown = null;
+  const news = !again || JSON.stringify(next) !== JSON.stringify(benchRun);
+  benchRun = next;
+  show("bench-result");
+  const lab = state ? state.lab : {state: "idle"}, active = lab.state !== "idle" && lab.bench === id;
+  renderLive($("b-live"), active ? lab.live : []);
+  if (!again) { renderLists(); scrollTo(0, 0); }
+  if (!news && $("b-actions").dataset.active === String(active)) return;
+  $("b-actions").dataset.active = active;
+  const b = next, good = b.steps.filter((s) => s.result === "worked").length, unfinished = b.status === "running" && !active && state && lab.state === "idle";
+  $("b-name").textContent = benchName(b);
+  $("b-about").textContent = `Started ${b.started}, seed ${b.seed}${b.seconds ? `, took ${Math.round(b.seconds)} s` : ""}. ${good} of ${b.steps.length} steps worked.`;
+  $("b-status").className = `verdict ${b.status === "passed" ? "good" : b.status === "running" && !unfinished ? "" : "error"}`;
+  $("b-status").textContent = unfinished ? "Broke off" : b.status[0].toUpperCase() + b.status.slice(1);
+  $("b-findings").replaceChildren(...b.findings.map((f) => el("li", {textContent: f})));
+  $("b-actions").replaceChildren(...(active ? [] : [
+    el("button", {textContent: "Export", onclick: () => download(`${benchName(b)} test`, b)}),
+    el("button", {textContent: "Delete", onclick: async () => {
+      if (!confirm("Delete this test and its pictures?")) return;
+      try { await act("delete-bench", {id}); } catch (e) { return alert(e.message); }
+      benchRun = null;
+      show("empty");
+      await loadLibrary();
+    }})]));
+  $("b-steps").replaceChildren(el("thead", {}, el("tr", {}, ...["Step", "The check says", "Why", "What really happened", ""].map((t) => el("th", {scope: "col", textContent: t})))),
+    el("tbody", {}, ...b.steps.map((s, i) => el("tr", {}, el("th", {scope: "row", textContent: s.button ? s.button.toUpperCase().replace("_", " ") : `Round ${s.round}: ${s.action === "pick" ? "pick up" : "put down"}`}),
+      el("td", {className: s.result === "worked" ? "good" : s.result === "failed" ? "error" : "", textContent: `${{worked: "✓", failed: "✕"}[s.result] || "?"} ${s.result}`}),
+      el("td", {textContent: s.why}), el("td", {className: "muted", textContent: s.really}),
+      el("td", {}, s.picture ? el("a", {href: `/api/bench/${id}/${i}`, target: "_blank", textContent: "picture"}) : null)))));
+}
+
+$("show-failures").addEventListener("click", async () => {
+  const {failures} = await call("failures");
+  shown = null;
+  $("f-table").replaceChildren(el("thead", {}, el("tr", {}, ...["Task", "What went wrong", "How often", "Latest run", "What to do"].map((t) => el("th", {scope: "col", textContent: t})))),
+    el("tbody", {}, ...failures.map((f) => el("tr", {}, el("th", {scope: "row", textContent: f.task}), el("td", {textContent: f.kind}),
+      el("td", {textContent: `${f.times} of ${f.attempts}`}), el("td", {textContent: f.latest}),
+      el("td", {}, f.advice, f.retest ? el("small", {textContent: "The skills have changed since: try it again."}) : null)))));
+  if (!failures.length) $("f-table").append(el("caption", {textContent: "Nothing has failed yet."}));
+  show("failures");
+  renderLists();
+  scrollTo(0, 0);
+});
 
 loadLibrary().then(poll);

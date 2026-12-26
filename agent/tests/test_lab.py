@@ -352,3 +352,27 @@ def test_stop_and_replay(lab):
     assert ask("api/do/replay", {"id": run, "model": "claude-code:slow", "trial": 0})[0] == 400
     ask("api/do/delete-run", {"id": run})
     assert run not in [r["id"] for r in ask("api/library")["runs"]]
+
+
+def test_a_test_that_runs_by_itself(lab):
+    """Two rounds with the block, checked by the test itself; the simulator's truth stands beside each answer."""
+    server, ask, wait, _ = lab
+    for wrong in ({"kind": "tea"}, {"kind": "blocks", "rounds": 0}, {"kind": "blocks", "seed": "1"}, {"kind": "board", "fault": "on fire"}):
+        assert ask("api/do/run-bench", wrong)[0] == 400
+    key = ask("api/do/run-bench", {"kind": "blocks", "rounds": 2, "seed": 1})["id"]
+    assert ask("api/do/run-bench", {"kind": "board"})[0] == 400 and ask("api/do/delete-bench", {"id": key})[0] == 400       # busy
+    wait(idle, 150)
+    report = ask(f"api/bench/{key}")
+    assert report["status"] == "passed", report
+    assert [(s["round"], s["action"]) for s in report["steps"]] == [(1, "pick"), (1, "place"), (2, "pick"), (2, "place")]
+    assert [s["really"].split(",")[0] for s in report["steps"]] == ["in the gripper", "on the table"] * 2
+    assert ask("api/library")["benches"][0]["id"] == key and ask(f"api/bench/{key}/0")[0] == 404
+    assert "failures" in ask("api/failures")
+
+    key = ask("api/do/run-bench", {"kind": "board"})["id"]
+    wait(lambda s: s["lab"]["live"] and s["lab"]["live"][0].get("bench"))
+    time.sleep(2)
+    ask("api/do/stop", {})
+    assert not wait(idle, 30)["lab"].get("error") and ask(f"api/bench/{key}")["status"] == "stopped"
+    ask("api/do/delete-bench", {"id": key})
+    assert ask(f"api/bench/{key}")[0] == 400

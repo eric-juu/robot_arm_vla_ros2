@@ -22,6 +22,9 @@
       <ul id="suites"></ul>
       <h2>Runs</h2>
       <ul id="runs"></ul>
+      <h2>Tests that run by themselves</h2>
+      <div class="row"><button id="new-bench">New test</button><button id="show-failures">What keeps failing</button></div>
+      <ul id="benches"></ul>
       <button id="import" class="link">Import a file…</button>
       <input id="file" type="file" accept=".json,application/json" hidden>
     </nav>
@@ -99,6 +102,38 @@
       <h3>Task by task</h3>
       <p class="muted">Trials that worked, and the cost per success. Click a task to see every trial.</p>
       <div class="scroll"><table id="s-tasks" class="compare"></table></div>
+    </section>
+
+    <section id="bench-form" class="card" hidden>
+      <h2>Tests that run by themselves</h2>
+      <p>No AI and no costs. The arm works alone and checks its own work, without asking the simulator. What really happened is
+        written beside each answer, so you can see whether the check was right.</p>
+      <div class="fields">
+        <label class="field">Test <select id="b-kind"><option value="board">Sophia Lake: press every button (about 5 minutes)</option>
+          <option value="blocks">Block: pick up, check, put down, again (about 20 seconds a round)</option></select></label>
+        <label class="field" id="b-fault-field">Give the board a fault <select id="b-fault"></select></label>
+        <label class="field" id="b-rounds-field" hidden>Rounds <input id="b-rounds" type="number" min="1" value="10"></label>
+        <label class="field">Seed <input id="b-seed" type="number" min="0" max="1000000" value="1" title="The same seed puts everything in the same place"></label>
+      </div>
+      <p id="b-error" class="error" role="alert"></p>
+      <button class="primary" id="b-run">Start</button>
+    </section>
+
+    <section id="bench-result" class="card" hidden>
+      <h2 id="b-name"></h2>
+      <p id="b-about" class="muted"></p>
+      <p id="b-status" class="verdict" role="status"></p>
+      <ul id="b-findings"></ul>
+      <div class="row" id="b-actions"></div>
+      <div id="b-live" class="live"></div>
+      <div class="scroll"><table id="b-steps" class="compare"></table></div>
+    </section>
+
+    <section id="failures" class="card" hidden>
+      <h2>What keeps failing</h2>
+      <p class="muted">Worked out from all runs and tests saved here. Left out: saved poses (they are meant to miss), boards given a
+        fault on purpose, and runs marked INVALID.</p>
+      <div class="scroll"><table id="f-table" class="compare"></table></div>
     </section>
 
     <section id="empty" class="card"><h2>Compare models on the same task</h2>

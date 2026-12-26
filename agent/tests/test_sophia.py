@@ -94,3 +94,34 @@ def test_leds_light_up_in_the_model():
 def test_the_simple_simulator_says_it_has_no_sophia(capsys):
     assert cli.main(["sim", "sophia", "--physics", "simple"]) == 1
     assert "--physics mujoco" in capsys.readouterr().err
+
+
+def test_the_boards_serial_log(arm):
+    sim, prims = arm
+    time.sleep(1.2)
+    assert sim.read_serial("soc") == [] and any(text.startswith("alive") for _, _, text in sim.read_serial("fpga"))
+    press(prims, "rst")
+    time.sleep(1.5)
+    lines = sim.read_serial("soc")
+    assert [text for _, _, text in lines][:2] == ["boot: chip started", "alive 1"]
+    press(prims, "sw1")
+    new = [text for _, _, text in sim.read_serial("soc", after=lines[-1][0])]
+    assert "button sw1 pressed (1)" in new and "boot: chip started" not in new
+
+
+def test_faults_the_board_can_have():
+    model = build_model(SCENES["sophia"])
+    board, data = sophia.SophiaLake(model), mujoco.MjData(model)
+
+    def after(seconds, *faults, press=("rst",)):
+        board.faults = faults
+        board.reset()
+        for name in press:
+            board._pressed(name, 0.0)
+        for tenth in range(int(seconds * 10)):
+            data.time = tenth / 10
+            board.step(data)
+        return [text for _, _, text in board.read_serial("soc")]
+    assert after(3)[0] == "boot: chip started" and after(3, "dead_chip") == after(3, "unplugged") == after(3, "broken_rst") == []
+    assert after(3, "frozen", press=()) == [] and after(3, "frozen")[0] == "boot: chip started"
+    assert after(9, "restarts").count("boot: chip started") > 1

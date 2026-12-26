@@ -123,6 +123,8 @@ A program can only `import math`, can't use names that start with `_`, and has a
  9 when the skill, the tools or the model change: back to 5 ┘
 ```
 
+**When is a new skill worth it?** When the same failure keeps coming back, and it isn't a bug, a broken board or a bad setup. The Lab's **What keeps failing** lists those: see [self-running-tests.md](self-running-tests.md#what-keeps-failing).
+
 **Keep three sets of layouts apart.** Otherwise you only find out that the skill remembers its homework. The convention here:
 
 | Layouts | Seeds | Used for |

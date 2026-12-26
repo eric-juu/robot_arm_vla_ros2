@@ -10,6 +10,7 @@ A suite is run as one experiment per task, under one spending limit. Its AI tria
 every task by every model, then trial 2...
 """
 import argparse
+import math
 import os
 import queue
 import shutil
@@ -18,14 +19,26 @@ import time
 
 import yaml
 
-from k1_agent.client import K1Client
+from k1_agent import bench, blocks
+from k1_agent.client import K1Client, StoppedByOperator
 from k1_agent.evals.evaluate import AutoOperator, Page, parse_model, versions
 from k1_agent.lab import trials as tr
 from k1_agent.lab.store import Store
 from k1_agent.pricing import Spending
-from k1_agent.sim.physics import ARM, WRIST, PhysicsSim
+from k1_agent.primitives import Primitives
+from k1_agent.sim import scene as sc
+from k1_agent.sim import sophia
+from k1_agent.sim.physics import ARM, WRIST, PhysicsSim, build_model, sophia_poses
+from k1_agent.skills import SkillLibrary
 
 NOBODY = "Nobody is here to answer: this is an automated test. Decide for yourself with what you can see."
+
+
+# how much the self-running tests' worlds differ from the ideal one: like the medium level of the shared suites, plus the
+# light and the motors
+BENCH_VARY = {"board": {"position_mm": 15, "angle_deg": 15, "light": 0.3},
+              "blocks": {"position_mm": 20, "angle_deg": 45, "light": 0.3, "motors": 0.1, "friction": 0.2}}
+MAX_ROUNDS = 200
 
 
 class Busy(Exception):
@@ -93,7 +106,7 @@ class Lab:
             self.now = {"state": "running", **now}
 
         def body():
-            end = {"state": "idle", "last": now.get("run"), "last_suite": now.get("suite")}
+            end = {"state": "idle", "last": now.get("run"), "last_suite": now.get("suite"), "last_bench": now.get("bench")}
             try:
                 end.update(work() or {})
             except Exception as e:
@@ -293,6 +306,75 @@ class Lab:
         if result.reason in ("error", "stopped"):
             row.update(ok=False, error="stopped" if result.reason == "stopped" else (result.summary or "error")[:300])
         return row
+
+    # ---- the self-running tests: no AI, and the simulator's truth is only written down beside the verdict ----
+
+    def run_bench(self, kind: str, seed: int = 1, fault: str = "", rounds: int = 10) -> str:
+        """Test the Sophia Lake ("board"), or practise with a block ("blocks"). See k1_agent.bench and k1_agent.blocks."""
+        if self.busy():
+            raise Busy("something is already running; stop it or wait for it to finish")
+        whole = all(isinstance(v, int) and not isinstance(v, bool) for v in (seed, rounds))
+        if kind not in BENCH_VARY or not whole or not 0 <= seed <= 1_000_000 or not 1 <= rounds <= MAX_ROUNDS:
+            raise tr.ExperimentError(f"a test is one of {', '.join(BENCH_VARY)}, with a seed and 1 to {MAX_ROUNDS} rounds")
+        if fault and (kind != "board" or fault not in sophia.FAULTS):
+            raise tr.ExperimentError(f"a board's fault is one of {', '.join(sophia.FAULTS)}")
+        about = {"kind": kind, "seed": seed, "versions": versions(self.config, self.config["skills_dir"]),
+                 **({"fault": fault} if kind == "board" else {"wanted": rounds})}
+        key = self.store.new_bench(about)
+        self._start({"bench": key}, lambda: self._bench(key, kind, seed, fault, rounds))
+        return key
+
+    def _bench(self, key: str, kind: str, seed: int, fault: str, rounds: int):
+        scene, report = {"board": "sophia", "blocks": "tabletop"}[kind], self.store.bench(key)
+        worker = None
+        try:
+            worker = Worker(scene)
+            worker.now = {"bench": kind}
+            self.workers = [worker]
+            sim, client = worker.sim, worker.client
+            if kind == "board":                 # poses over every button, not only those an AI gets
+                objects = sc.Scene.from_spec(scene).objects
+                poses = sophia_poses(build_model(objects), objects[0], tuple(sophia.BUTTONS))
+                sim.poses.replace({name: {"gripper": None, **pose} for name, pose in poses.items()})
+            change = tr.sample({"seed": seed, "vary": BENCH_VARY[kind]}, 0)
+            sim.reset(sim.start_pose, change={**change, "faults": [fault] if fault else []})
+            client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=client.state_seq)
+            prims = Primitives(client, allow_motion=True, max_steps=1_000_000)
+            presses = dict(sim.board.presses) if kind == "board" else {}
+
+            def on_row(row: dict):
+                nonlocal presses
+                if kind == "board":
+                    now = dict(sim.board.presses)
+                    truth = [b for b in now if now[b] > presses[b]]
+                    presses = now
+                    row = {**row, "really": "pressed " + ", ".join(truth) if truth else "nothing pressed"}
+                else:
+                    x, y, z = sim.position("red_block")
+                    row = {**row, "really": "in the gripper" if z > tr.LIFTED else "on the table" + (
+                        f", {1000 * math.dist(row['spot'], (x, y)):.0f} mm from the spot" if row.get("spot") else "")}
+                if row["result"] != bench.WORKED and prims.last_frame:
+                    self.store.bench_picture(key, len(report["steps"]), prims.last_frame)
+                    row["picture"] = True
+                report["steps"].append(row)
+                self.store.save_bench(key, report)
+
+            if kind == "board":
+                test = bench.BoardTest(bench.skill_presser(prims, SkillLibrary(self.config["skills_dir"])), sim.read_serial, on_row=on_row)
+                end = test.run()
+                end.pop("presses")
+            else:
+                end = blocks.BlockPractice(prims, seed=seed, on_row=on_row, cancelled=self._cancel.is_set).run(rounds)
+                end.pop("steps")
+            report.update(end)
+        except StoppedByOperator:
+            report["status"] = "stopped"
+        except Exception as e:
+            report.update(status="stopped" if self._cancel.is_set() else "broke off", findings=[f"{type(e).__name__}: {e}"[:300]])
+            if not self._cancel.is_set():
+                raise
+        finally:
+            self.store.save_bench(key, report)
 
     # ---- watching a baseline's trial again ----
 

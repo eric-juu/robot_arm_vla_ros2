@@ -8,8 +8,11 @@ import time
 
 from k1_agent import accounts
 from k1_agent.lab import trials as tr
-from k1_agent.lab.runner import Busy, Lab
+from k1_agent.evals.evaluate import skills_hash
+from k1_agent.lab.failures import failures
+from k1_agent.lab.runner import MAX_ROUNDS, Busy, Lab
 from k1_agent.lab.store import Store
+from k1_agent.sim import sophia
 from k1_agent.sim.physics import ARM, WRIST
 from k1_agent.sim.server import LocalOnly, check_port, free_port
 
@@ -104,7 +107,23 @@ class LabServer:
             return {"experiments": store.experiments(), "suites": store.suites(), "runs": store.runs(),
                     "suite_runs": store.suite_runs(), "targets": tr.SCENES, "limits": tr.VARY,
                     "prompts": tr.PROMPTS, "max_trials": tr.MAX_TRIALS, "max_ai_trials": tr.MAX_AI_TRIALS,
-                    "max_tasks": tr.MAX_TASKS}
+                    "max_tasks": tr.MAX_TASKS, "faults": sophia.FAULTS, "max_rounds": MAX_ROUNDS,
+                    "benches": [{k: b.get(k) for k in ("id", "kind", "started", "status", "fault")} for b in store.benches()]}
+
+        @app.get("/api/bench/{key}")
+        def bench(key: str):
+            return answer(lambda: store.bench(key))
+
+        @app.get("/api/bench/{key}/{step}")
+        def bench_picture(key: str, step: int):
+            try:
+                return FileResponse(store.bench_picture(key, step))
+            except tr.ExperimentError as e:
+                raise HTTPException(status_code=404, detail=str(e)) from e
+
+        @app.get("/api/failures")
+        def failure_log():
+            return {"failures": failures(store, skills_hash(self.config["skills_dir"]))}
 
         @app.get("/api/runs/{key}")
         def run(key: str):
@@ -147,7 +166,14 @@ class LabServer:
                 raise Busy("stop it first")
             store.delete_suite_run(d.get("id"))
 
+        def delete_bench(d):
+            if lab.busy() and lab.now.get("bench") == d.get("id"):
+                raise Busy("stop it first")
+            store.delete_bench(d.get("id"))
+
         actions = {
+            "run-bench": lambda d: {"id": lab.run_bench(d.get("kind"), d.get("seed", 1), d.get("fault") or "", d.get("rounds", 10))},
+            "delete-bench": delete_bench,
             "save": lambda d: {"id": store.save(d.get("experiment"), d.get("id"))},
             "delete": lambda d: store.delete(d.get("id")),
             "delete-run": delete_run,

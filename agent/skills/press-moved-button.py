@@ -6,7 +6,8 @@ import math
 USUAL = (280.0, 0.0, 0.0)           # where this program sees the board when it is in its usual place: x, y (mm), turn (degrees)
 CAMERA = (0.015, -0.0105, 0.080)    # the camera on the wrist (m), how far it tilts down (rad), its focal length (pixels)
 TILT, FOCAL = 0.59, 448.6
-ABOVE, NEAR, PRESS = 40.0, 3.0, -3.0    # heights over the button (mm): the saved pose, just over it, and pushing it
+ABOVE, HOVER, NEAR, PRESS = 40.0, 12.0, 3.0, -3.0    # heights over the button (mm): the saved pose, clear of the parts, just over it, pushing it
+CLOSE, NUDGES, MOST_OFF = 0.4, 6, 0.12   # over the button: sideways error that is good enough (mm), tries, most to aim off (rad)
 STYLUS = 0.145                      # from the last joint to the stylus's tip (m)
 
 # ---- the board: how bright it is every STEP mm (0 dark to 9 light, "." not used), and how high its parts are ----
@@ -318,10 +319,10 @@ def run(k1):
     # the same point of the board, where it is now
     on_board = (x, y)
     x, y = to_table([a + b - c for a, b, c in zip((280.0, 0.0, 0.0), place, USUAL)], x, y)
-    poses = [reach(saved, (x, y, point[2] + h - ABOVE)) for h in (ABOVE, NEAR, PRESS)]
+    poses = [reach(saved, (x, y, point[2] + h - ABOVE)) for h in (ABOVE, HOVER, NEAR, PRESS)]
     if None in poses:
         return refuse("the button is out of reach")
-    above, near, press = poses
+    above, hover, near, press = poses
     button = min(BUTTONS, key=lambda b: math.dist(BUTTONS[b], on_board))
     names = [n for n in LIGHTS if n.startswith("fpga" if button in ("fpga_rst", "sw8", "sw9") else "soc")]
     spot = to_table(place, *[sum(LIGHTS[n][k] for n in names) / len(names) for k in (0, 1)])
@@ -342,11 +343,25 @@ def run(k1):
     if not go(above)["ok"]:
         return {**refuse("something is in the way"), **report}
     before = check()
-    for joints in (above, near):
-        if not go(joints)["ok"]:
-            go(above)
-            return {**refuse("something is in the way"), **report}
-        k1.wait(0.5)
+    if not go(above)["ok"]:
+        return {**refuse("something is in the way"), **report}
+    # friction and gravity leave the arm a millimetre or two beside its goal, differently each time: measure and aim
+    # off, first well over the connectors next to the buttons, then just over the button
+    aim_off, off = [0.0] * 6, 0.0
+    for goal in (hover, near):
+        for tries in range(NUDGES):
+            if not go([g + o for g, o in zip(goal, aim_off)])["ok"]:
+                go(above)
+                return {**refuse("something is in the way"), **report}
+            k1.wait(0.4)
+            seen = k1.observe()["joints"]
+            at, _ = tip([seen[n] for n in NAMES])
+            off = math.hypot(at[0] - x, at[1] - y)
+            if off <= CLOSE:
+                break
+            aim_off = [max(-MOST_OFF, min(MOST_OFF, o + g - seen[n])) for o, g, n in zip(aim_off, goal, NAMES)]
+    report["aim_error_mm"] = round(off, 1)
+    press = [p + o for p, o in zip(press, aim_off)]
     go(press)                                               # stopping a little short is expected: the button pushes back
     k1.wait(0.4)
     go(near)

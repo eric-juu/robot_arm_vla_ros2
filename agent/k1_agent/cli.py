@@ -126,6 +126,44 @@ def cmd_lab(config, args):
             time.sleep(1)
 
 
+def cmd_bench(config, args):
+    try:
+        from k1_agent.evals.evaluate import skills_hash
+        from k1_agent.lab.failures import failures
+        from k1_agent.lab.runner import Lab
+        from k1_agent.lab.store import Store
+        from k1_agent.lab.trials import ExperimentError
+    except ModuleNotFoundError as e:
+        raise ValueError(f"{e}; install the simulator with: pip install -e \".[all,sim,physics]\"") from e
+    store = Store(config["experiments_dir"])
+    if args.what == "failures":
+        for f in failures(store, skills_hash(config["skills_dir"])):
+            print(f"{f['advice']}\n    {f['task']}: {f['kind']}, {f['times']} of {f['attempts']} attempts; latest run {f['latest']}"
+                  + ("; the skills have changed since, try it again" if f["retest"] else ""))
+        return 0
+    lab = Lab(config, store)
+    try:
+        key = lab.run_bench(args.what, args.seed, args.fault or "", args.rounds)
+    except ExperimentError as e:
+        raise ValueError(str(e)) from e
+    shown = 0
+    try:
+        while True:
+            lab.wait(0.5)
+            busy, report = lab.busy(), store.bench(key)
+            for row in report["steps"][shown:]:
+                print(f"{row.get('button') or 'round ' + str(row['round']) + ' ' + row['action']:>16}  {row['result']:<10}  {row['why']}  [{row['really']}]", flush=True)
+            shown = len(report["steps"])
+            if not busy:
+                break
+    except KeyboardInterrupt:
+        lab.stop()
+        lab.wait(10)
+        raise
+    print("\n".join([f"\n{report['status'].upper()}", *(f"- {f}" for f in report["findings"]), f"(saved as {key}; the Lab shows it)"]))
+    return 0 if report["status"] == "passed" else 1
+
+
 def cmd_demo(config, args):
     try:
         from k1_agent.demo import build
@@ -581,6 +619,15 @@ def main(argv=None):
     p = sub.add_parser("lab", help="design experiments, run them with several models and compare them, in the browser")
     p.add_argument("--port", type=int, default=8091)
 
+    p = sub.add_parser("bench", help="tests that run by themselves in the simulator, without an AI: the dev board, or picking up a block")
+    p.add_argument("what", choices=["board", "blocks", "failures"],
+                   help="board: press every button and check the board's log; blocks: pick up, check, put down, again; "
+                        "failures: what keeps failing in the Lab's runs and these tests")
+    p.add_argument("--seed", type=int, default=1, help="where things stand; the same seed gives the same test")
+    p.add_argument("--fault", help="board: give it a fault, to see whether the test notices (frozen, freezes, dead_chip, "
+                                   "restarts, unplugged, broken_sw1...)")
+    p.add_argument("--rounds", type=int, default=10, help="blocks: how many rounds (default 10)")
+
     p = sub.add_parser("demo", help="build the public demo: the physics simulator as a page without a server")
     p.add_argument("out", nargs="?", default="site", help="the folder to write it to (default site)")
 
@@ -592,7 +639,7 @@ def main(argv=None):
     config = load_config(args.config)
     try:
         commands = {"observe": cmd_observe, "run": cmd_run, "serve": cmd_serve, "login": cmd_login,
-                    "skills": cmd_skills, "mcp": cmd_mcp, "demo": cmd_demo, "lab": cmd_lab, "eval": cmd_eval, "sim": cmd_sim}
+                    "skills": cmd_skills, "mcp": cmd_mcp, "demo": cmd_demo, "lab": cmd_lab, "bench": cmd_bench, "eval": cmd_eval, "sim": cmd_sim}
         return commands[args.command](config, args) or 0
     except (K1Error, ValueError, ClaudeCodeError, CodexError, EvalError) as e:
         print(f"error: {e}", file=sys.stderr)

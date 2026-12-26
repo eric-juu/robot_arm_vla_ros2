@@ -256,7 +256,8 @@ class World:
     def change(self, change: dict):
         """Make the world differ from the ideal one, for an experiment's trial. Everything not named is as built.
         x, y (m) and yaw (rad): where the subject is; light, motors, friction: factors on the brightness, the
-        motors' stiffness and their friction; stylus: [y, z], how far its tip is off centre (m)."""
+        motors' stiffness and their friction; stylus: [y, z], how far its tip is off centre (m); faults: what is wrong
+        with the board (sophia.FAULTS), from the next place()."""
         model = self.model
         for name, value in self._original.items():
             getattr(model, name)[:] = value
@@ -277,6 +278,8 @@ class World:
         model.vis.headlight.ambient[:], model.vis.headlight.diffuse[:] = [v * light for v in self._headlight]
         model.actuator_gainprm[:6, 0] *= motors
         model.actuator_biasprm[:6, 1] *= motors
+        if self.board is not None:
+            self.board.faults = tuple(change.get("faults", ()))
         self._friction = [m[2] * change.get("friction", 1.0) for m in MOTORS]
         if self.holds_stylus:
             for name in ("stylus/shaft", "stylus/tip"):
@@ -456,6 +459,11 @@ class PhysicsSim(SimServer):
         """What the Sophia Lake has noticed: presses, forces, LEDs (see sophia.SophiaLake.status)."""
         with self._lock:
             return self.board.status() if self.board is not None else {}
+
+    def read_serial(self, port: str, after: int = 0) -> list[tuple[int, float, str]]:
+        """What the Sophia Lake printed on a serial port since line number `after` (see sophia.SophiaLake.read_serial)."""
+        with self._lock:
+            return self.board.read_serial(port, after) if self.board is not None else []
 
     def _unsupported(self, *args, **kwargs):
         raise NotImplementedError("this fault only exists in the simple simulator (k1_agent.sim.server)")

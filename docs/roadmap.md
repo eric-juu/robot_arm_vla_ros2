@@ -6,7 +6,8 @@ The key decision: **the LLM is not in the motion loop at test time.** Bench acti
 
 ## Next
 
-1. **The bench layer** (`k1_agent/bench.py`, a `station.yaml` per bench):
+1. **The bench layer** (`k1_agent/bench.py`, a `station.yaml` per bench). Done in the simulator: a test of the whole Sophia Lake that judges each press by the board's serial log, a block practice that resets itself, and a log of what keeps failing ([self-running-tests.md](self-running-tests.md)). Still to do:
+   - reading the real board's serial ports, and firmware that prints what the test looks for;
    - fixtures with ArUco markers: go to the fixture's view pose, find the marker, and refuse to act if the board moved;
    - actions as taught poses: approach, press, retract, then check with the camera;
    - a `press` primitive that stops on contact (tracking error between commanded and measured, since the K1 has no force sensing);

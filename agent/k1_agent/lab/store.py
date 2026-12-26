@@ -7,6 +7,7 @@ Experiments and runs on disk, in one folder (`experiments_dir`, ~/.k1_agent/expe
     runs/<id>/trials/<name>/    what the AI did in one trial: its trace and the pictures it saw
     suites/<id>.json            benchmark suites made in the Lab
     suite-runs/<id>.json        a run of a suite: the suite, and the ids of its runs, one per task
+    bench/<id>/report.json      a self-running test (k1_agent.bench, k1_agent.blocks), and a picture of each step that didn't work
 
 Experiments in agent/experiments and suites in agent/experiments/suites (`shared`) are part of the repository: they show up too, but only git changes them.
 """
@@ -58,7 +59,7 @@ class Store:
     def __init__(self, folder: str, shared: str = SHARED):
         self.folder, self.shared = folder, shared
         self._lock = threading.Lock()
-        for kind in ("experiments", "runs", "suites", "suite-runs"):
+        for kind in ("experiments", "runs", "suites", "suite-runs", "bench"):
             os.makedirs(os.path.join(folder, kind), exist_ok=True)
 
     @staticmethod
@@ -219,6 +220,48 @@ class Store:
             except ExperimentError:                 # already gone
                 pass
         os.remove(path)
+
+    # ---- self-running tests ----
+
+    def new_bench(self, about: dict) -> str:
+        key = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+        os.makedirs(os.path.join(self.folder, "bench", key))
+        self.save_bench(key, {"started": time.strftime("%Y-%m-%d %H:%M"), "status": "running", "findings": [], "steps": [], **about})
+        return key
+
+    def _bench(self, key: str) -> str:
+        path = os.path.join(self.folder, "bench", self._id(key))
+        if not os.path.isdir(path):
+            raise ExperimentError("no such test")
+        return path
+
+    def save_bench(self, key: str, report: dict):
+        with self._lock:
+            self._write(os.path.join(self._bench(key), "report.json"), {k: v for k, v in report.items() if k != "id"})
+
+    def bench(self, key: str) -> dict:
+        return {**_json(os.path.join(self._bench(key), "report.json")), "id": key}
+
+    def benches(self) -> list[dict]:
+        found = []
+        for key in sorted(os.listdir(os.path.join(self.folder, "bench")), reverse=True):
+            try:
+                found.append(self.bench(key))
+            except (ValueError, OSError):
+                continue
+        return found
+
+    def bench_picture(self, key: str, step: int, jpeg: bytes | None = None) -> str:
+        path = os.path.join(self._bench(key), f"{int(step):03d}.jpg")
+        if jpeg is not None:
+            with open(path, "wb") as f:
+                f.write(jpeg)
+        elif not os.path.isfile(path):
+            raise ExperimentError("no such picture")
+        return path
+
+    def delete_bench(self, key: str):
+        shutil.rmtree(self._bench(key))
 
     # ---- what an AI did in a trial ----
 

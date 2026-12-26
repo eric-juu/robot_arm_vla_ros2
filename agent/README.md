@@ -70,6 +70,8 @@ Costs are at API prices. With a subscription nothing is billed per trial, but ev
 
 Experiments in `agent/experiments/`, and suites in `agent/experiments/suites/`, are shared through git: to add one, press Export and put the file there. Your own experiments, and all runs with their pictures, are in `~/.k1_agent/experiments`. The file format is described at the top of `k1_agent/lab/trials.py`. `k1-agent eval` (next to it, in the terminal) has other tasks, in a simpler simulator and on the real arm.
 
+**Tests that run by themselves** press the board's buttons, or pick up a block again and again, without an AI, and check their own work: `k1-agent bench board`, `k1-agent bench blocks`, or "New test" in the Lab. `k1-agent bench failures` lists what keeps failing. See [docs/self-running-tests.md](../docs/self-running-tests.md).
+
 ## Running a task
 
 1. Start the bringup, open the web page and **enable the motors**. Keep the page open: STOP there aborts the agent.

@@ -12,6 +12,11 @@ h3 { font-size: 14px; margin: 22px 0 6px; }
 #status { margin-left: auto; }
 .muted { color: var(--muted); }
 .error { color: var(--bad); }
+.verdict { font-weight: 600; font-size: 17px; margin: 0 0 6px; }
+.good { color: var(--good); }
+#b-findings { margin: 0 0 12px; padding-left: 20px; }
+#b-findings:empty { display: none; }
+#b-steps td:nth-child(3), #b-steps td:nth-child(4), #f-table td, #f-table th { white-space: normal; }
 .error:empty, #r-note:empty, #s-note:empty { display: none; }
 main { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; padding: 16px; max-width: 1400px; margin: 0 auto; align-items: start; }
 @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }

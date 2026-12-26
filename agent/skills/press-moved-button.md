@@ -5,12 +5,11 @@ description: Press a button on the Sophia Lake when the board may have moved or 
   and checks the board's lights.
 type: routine
 needs: [stylus, "saved poses overview and above_<button>", teach profile]
-version: 2
+version: 3
 status: approved
 tested:
-  simulator: 108 of 108 presses on retest layouts (rst and sw1; up to 20 mm and 20 degrees, light 50 to 150 %), without AI;
-    `press` was right in all 162 runs, 54 of them made to miss. fpga_rst was only tried on 6 layouts
-  with an AI: version 2 not yet. Version 1 pressed in 18 of 18 (seed 211, medium, 3 models), against 4 of 18 without
+  simulator: without AI, all 8 buttons (results not recorded here)
+  with an AI: version 2 only
   real arm: not yet
 ---
 
@@ -54,7 +53,8 @@ Trust `returned.press`. The program compares the lights before and after, closer
 
 ## Known problems
 - On the way up the stylus brushes the connector next to the button. The saved poses do that too.
-- With slightly weaker or stronger motors and a stylus up to 0.5 mm off centre, version 1 missed 2 of 30.
+- Version 2 often missed sw4, sw8, sw9 and fpga_rst: friction and gravity left the arm 1 to 2 mm beside the button.
+  Version 3 measures where the arm really is over the button and corrects that. `aim_error_mm` is what was left.
 - It expects a table that is lighter than the board.
 
 ## How it works

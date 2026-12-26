@@ -15,7 +15,18 @@ whole behaviour of the LEDs, which depends on the software in the FPGA and the c
 
 The buttons (Omron B3U-1000P) take 1.5 N. They travel a fraction of a millimetre, so they don't move here: a button
 is pressed when the force on its plunger passes 1.5 N, and released once it has been below 0.5 N for 30 ms.
+
+Serial log: on the real board each of the two USB sockets carries a serial port next to the debug link, one from the
+chip ("soc") and one from the FPGA ("fpga"; C1 schematics, channel B of each FT2232H). Here both print what our own
+software could print, which is a guess until there is some (CONSOLE):
+
+    [    7.02] boot: chip started           after RST;  the FPGA says "ready" when it starts
+    [    9.41] button sw1 pressed (3)       the chip's buttons sw1..sw4, the FPGA's sw8 and sw9, with a count
+    [   10.02] alive 12                     every second, so that a silent port can be told from a quiet one
+
+FAULTS are what an experiment can give the board, to see whether a check notices.
 """
+import collections
 import math
 import os
 
@@ -51,6 +62,17 @@ RAISED = {
     "uart_i2c_headers": (39.8, 55.6, 45.4, 54.8, 0.0, 9.0),
     "pmod_1": (58.0, 73.4, 50.3, 70.0, 0.0, 6.5),
     "pmod_2": (76.0, 91.4, 50.3, 70.0, 0.0, 6.5),
+}
+CONSOLE = {"rst": ("soc", "boot"), "fpga_rst": ("fpga", "ready"),       # button -> the port and message that show it worked
+           **{name: ("soc", name) for name in ("sw1", "sw2", "sw3", "sw4")}, **{name: ("fpga", name) for name in ("sw8", "sw9")}}
+HEARTBEAT = 1.0                     # s between two "alive" lines
+FAULTS = {
+    "frozen": "the chip has stopped responding at the start; RST brings it back",
+    "freezes": "the chip stops responding shortly after its second button press; RST brings it back",
+    "dead_chip": "the chip never starts",
+    "restarts": "the chip restarts by itself every few seconds",
+    "unplugged": "nothing arrives from either serial port",
+    **{f"broken_{name}": f"the board doesn't notice {name}" for name in BUTTONS},
 }
 SCREWS = [(4.0, 4.0), (4.0, 51.0), (96.0, 4.0), (96.0, 51.0)]
 
@@ -125,9 +147,16 @@ class SophiaLake:
                        and i not in self._plungers}
         self._materials = {(led, color): model.material(f"sophia/{led}/{color}").id
                            for led in LEDS for color in ("red", "green")}
+        self.faults: tuple = ()         # from FAULTS; takes effect at the next reset
         self.reset()
 
     def reset(self):
+        self.serial = {port: collections.deque(maxlen=5000) for port in ("soc", "fpga")}       # (number, time, text)
+        self._printed = 0
+        self._beats = {"soc": 0, "fpga": 0}
+        self._next_beat = HEARTBEAT
+        self._heard = dict.fromkeys(BUTTONS, 0)             # presses the software noticed
+        self.frozen = "frozen" in self.faults
         self.presses = dict.fromkeys(BUTTONS, 0)
         self.peak_force = dict.fromkeys(BUTTONS, 0.0)
         self.bumps = 0                  # separate times the tool ran into anything that isn't a button
@@ -137,8 +166,19 @@ class SophiaLake:
         self._down: dict = {}           # button -> when it was last held
         self._last_bump = -math.inf
         self._later: list[tuple] = []   # (time, what to do)
-        self.lit = {("fpga_b", "red")}
+        self.lit = {("fpga_b", "red")} | ({("soc_a", "green")} if self.frozen else set())
+        if "restarts" in self.faults:
+            self._later = [(1.0, self._booted)]
         self._show()
+
+    def _print(self, port: str, now: float, text: str):
+        if "unplugged" not in self.faults:
+            self._printed += 1
+            self.serial[port].append((self._printed, round(now, 2), text))
+
+    def read_serial(self, port: str, after: int = 0) -> list[tuple[int, float, str]]:
+        """The lines a port has printed since line number `after`, each (number, time on the board, text)."""
+        return [line for line in self.serial[port] if line[0] > after]
 
     def _show(self):
         for key, material in self._materials.items():
@@ -176,6 +216,12 @@ class SophiaLake:
                     self._down[name] = data.time
                 elif data.time - self._down[name] > SETTLE:
                     del self._down[name]
+        if data.time >= self._next_beat:
+            self._next_beat += HEARTBEAT
+            for port, on in (("soc", self.running and not self.frozen), ("fpga", ("fpga_b", "red") in self.lit)):
+                if on:
+                    self._beats[port] += 1
+                    self._print(port, data.time, f"alive {self._beats[port]}")
         while self._later and self._later[0][0] <= data.time:
             self._later.pop(0)[1](data.time)
             self._show()
@@ -185,20 +231,33 @@ class SophiaLake:
 
     def _pressed(self, name: str, now: float):
         self._note(now, f"{name} pressed")
+        if f"broken_{name}" in self.faults:
+            return
         if name == "rst":
-            self.running = False
+            self.running = self.frozen = False
             self._drop("soc")
-            self._later = [(now + 0.5, self._all_on), (now + 1.0, self._booted)]
+            later = [item for item in self._later if item[1] == self._fpga_ready]
+            if "dead_chip" not in self.faults:
+                later += [(now + 0.5, self._all_on), (now + 1.0, self._booted)]
+            self._later = sorted(later, key=lambda item: item[0])
         elif name == "fpga_rst":
             self._drop("fpga")
             self._later = sorted([*self._later, (now + 1.0, self._fpga_ready)], key=lambda item: item[0])
         elif name in ("sw8", "sw9"):
             self.lit ^= {("fpga_a", "red" if name == "sw8" else "green")}
-        elif self.running:
+            self._hear("fpga", name, now)
+        elif self.running and not self.frozen:
             led = {"sw1": ("soc_a", "red"), "sw2": ("soc_a", "green"),
                    "sw3": ("soc_b", "red"), "sw4": ("soc_b", "green")}
             self.lit ^= {led[name]}
+            self._hear("soc", name, now)
+            if "freezes" in self.faults and sum(self._heard[b] for b in led) == 2:
+                self.frozen = True
         self._show()
+
+    def _hear(self, port: str, name: str, now: float):
+        self._heard[name] += 1
+        self._print(port, now, f"button {name} pressed ({self._heard[name]})")
 
     def _drop(self, prefix: str):
         self.lit = {key for key in self.lit if not key[0].startswith(prefix)}
@@ -210,11 +269,17 @@ class SophiaLake:
         self._drop("soc")
         self.lit |= {("soc_a", "green")}
         self.running = True
+        self._beats["soc"] = 0
         self._note(now, "chip booted")
+        self._print("soc", now, "boot: chip started")
+        if "restarts" in self.faults:
+            self._later = sorted([*self._later, (now + 3.0, self._booted)], key=lambda item: item[0])
 
     def _fpga_ready(self, now: float):
         self.lit |= {("fpga_b", "red")}
+        self._beats["fpga"] = 0
         self._note(now, "FPGA ready")
+        self._print("fpga", now, "ready")
 
     def status(self) -> dict:
         return {"presses": dict(self.presses), "peak_force": {k: round(v, 1) for k, v in self.peak_force.items()},
