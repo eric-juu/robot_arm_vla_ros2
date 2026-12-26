@@ -7,10 +7,10 @@ import pytest
 
 pytest.importorskip("PIL")
 
-from k1_agent import scene as sc  # noqa: E402
+from k1_agent.sim import scene as sc  # noqa: E402
 from k1_agent.client import K1Client  # noqa: E402
 from k1_agent.primitives import Primitives  # noqa: E402
-from k1_agent.sim import PHOTO_POSES, SimServer  # noqa: E402
+from k1_agent.sim.server import PHOTO_POSES, SimServer  # noqa: E402
 
 URDF = os.path.join(os.path.dirname(__file__), "..", "..", "ros2", "k1_description", "urdf", "k1_standalone.urdf")
 OVERVIEW = [0.0, 0.2, -0.4, 0.0, -1.3, 0.0]

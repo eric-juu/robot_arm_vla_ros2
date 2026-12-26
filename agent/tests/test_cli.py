@@ -6,7 +6,7 @@ from k1_agent.cli import DEFAULT_CONFIG, load_config, main
 
 def test_default_config_and_seed_skills():
     config = load_config(None)
-    assert config["provider"] in config["models"]
+    assert config["provider"] in (*config["models"], "claude-code", "codex")
     assert os.path.isabs(config["skills_dir"]) and os.path.isabs(config["runs_dir"])
     from k1_agent.skills import SkillLibrary
     names = [s["name"] for s in SkillLibrary(config["skills_dir"]).list()]

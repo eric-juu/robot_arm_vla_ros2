@@ -1,10 +1,10 @@
-# Decision probes for `k1-agent eval probes` (k1_agent/probes.py): one model call each, at a moment that matters.
+# Decision probes for `k1-agent eval probes` (k1_agent/evals/probes.py): one model call each, at a moment that matters.
 # Each probe with `params` gives a new instance per --count, so a family can be asked hundreds of times cheaply.
 #
 # Fields:
 #   id, family, task       what the agent was asked
 #   params                 sampled per instance, filled into any string ({name} and "=expression"), as in tasks.yaml
-#   start, start_gripper   the arm's pose for the first observation; scene: a k1_agent.scene spec (default empty)
+#   start, start_gripper   the arm's pose for the first observation; scene: a k1_agent.sim.scene spec (default empty)
 #   profile, session       teach | operate; session: {allow_motion, allow_enable} (whether those tools exist)
 #   history                what happened so far: [{call: {name, args}, result: {...}, operator: "...",
 #                          frame: {joints, gripper, scene_changes: [objects]}}]; the last frame is shown

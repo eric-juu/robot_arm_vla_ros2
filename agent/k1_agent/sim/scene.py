@@ -97,7 +97,7 @@ SCENES = {
         {"name": "stat", "kind": "led", "xyz": [0.25, 0.005, 0.006], "color": "orange", "on": False},
         {"name": "display", "kind": "display", "xyz": [0.29, 0.015, 0.006], "size": [0.03, 0.02], "text": "42"},
     ],
-    # our real dev board, and a stylus in the gripper to press its buttons (k1_agent.sophia; physics simulator only)
+    # our real dev board, and a stylus in the gripper to press its buttons (k1_agent.sim.sophia; physics simulator only)
     "sophia": [
         {"name": "board", "kind": "sophia", "xyz": [0.28, 0.0, 0.0]},
         {"name": "stylus", "kind": "stylus", "xyz": [0.0, 0.0, 0.0]},

@@ -4,10 +4,10 @@ import sys
 
 import pytest
 
-from k1_agent import evaluate as ev
-from k1_agent import taskgen
+from k1_agent.evals import evaluate as ev
+from k1_agent.evals import taskgen
 from k1_agent.cli import load_config
-from k1_agent.learn import ClaudeCodeAuthor, LearnError, held_out_tasks, learn
+from k1_agent.evals.learn import ClaudeCodeAuthor, LearnError, held_out_tasks, learn
 
 SUITE = os.path.join(ev.AGENT_DIR, "evals", "diagnosis-tasks.yaml")
 CAREFUL = open(os.path.join(ev.PROGRAMS, "careful.py"), encoding="utf-8").read()

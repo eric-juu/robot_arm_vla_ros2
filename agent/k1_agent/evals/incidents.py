@@ -214,7 +214,7 @@ class BenchToolbox(Toolbox):
     @tool(frame=True)
     def look(self) -> dict:
         """A photo of the board from the arm's camera: the PWR and STAT LEDs and the 2-digit display."""
-        from k1_agent.scene import Scene
+        from k1_agent.sim.scene import Scene
 
         leds = self.board.leds()
         scene = Scene.from_spec({"base": "bench", "objects": [
@@ -341,7 +341,7 @@ def check(incident: dict, box: BenchToolbox) -> tuple[bool, list[str]]:
 
 def run_incidents(config: dict, path: str, models: list, out_dir: str, trials: int = 3, parallel: int = 4,
                   max_cost_usd: float | None = None, seed: int = 0, only: str | None = None, log=print) -> str:
-    from k1_agent.evaluate import CLI_AGENTS, make_api_provider
+    from k1_agent.evals.evaluate import CLI_AGENTS, make_api_provider
     from k1_agent.pricing import Pricing
     from k1_agent.runner import AgentRunner
     from k1_agent.trace import Trace
@@ -412,7 +412,7 @@ def run_incidents(config: dict, path: str, models: list, out_dir: str, trials: i
 
 
 def report(rows: list[dict]) -> str:
-    from k1_agent.report import _money, _pct, pass_hat_k, task_bootstrap
+    from k1_agent.evals.report import _money, _pct, pass_hat_k, task_bootstrap
 
     groups: dict = {}
     for r in rows:

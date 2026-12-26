@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from k1_agent import report, taskgen
+from k1_agent.evals import report, taskgen
 
 
 def test_pass_hat_k():

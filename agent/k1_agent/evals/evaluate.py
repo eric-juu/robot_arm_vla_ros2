@@ -9,10 +9,10 @@ cost, for several models on the same tasks.
     k1-agent eval report <results folder>
     k1-agent eval correlate <sim run> <real-arm run>          # does the simulator rank models like the real arm?
 
-Tier 1 runs in the simulated arm (k1_agent.sim: a rendered wrist camera, contact, faults), on any computer.
+Tier 1 runs in the simulated arm (k1_agent.sim.server: a rendered wrist camera, contact, faults), on any computer.
 Tier 2 runs on the real arm (--url), with an operator who resets the scene and judges trials on the web page
 without being told the model. Every trial writes one row to <out>/results.jsonl and keeps its trace in
-<out>/traces/. Tasks can be templates (k1_agent.taskgen): each trial samples a new instance, the same one for
+<out>/traces/. Tasks can be templates (k1_agent.evals.taskgen): each trial samples a new instance, the same one for
 every model, and tasks are split into dev (tune prompts and skills on these) and test (report on these).
 """
 import hashlib
@@ -30,12 +30,13 @@ from datetime import datetime
 
 import yaml
 
-from k1_agent import taskgen
+from k1_agent.evals import taskgen
+from k1_agent.pricing import Spending
 from k1_agent.primitives import ARM_JOINTS
 from k1_agent.tools import MOTION_TOOLS as MOTION_NAMES
 from k1_agent.trace import Trace
 
-AGENT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AGENT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_ANSWER = "Yes, go ahead."
 DEFAULT_TOL = 0.03
 CLI_AGENTS = {"claude-code": "claude", "codex": "codex"}     # providers run as a coding agent's CLI
@@ -117,7 +118,7 @@ def load_suite(path: str) -> list[dict]:
     with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
     if data.get("scenes"):         # named scenes defined in the suite file itself
-        from k1_agent.scene import SCENES
+        from k1_agent.sim.scene import SCENES
         SCENES.update(data["scenes"])
     try:
         tasks = [t for task in data.get("tasks") or [] for t in taskgen.expand_levels(task)]
@@ -655,7 +656,7 @@ def _final_state(client, sim) -> tuple[list[float], float | None]:
     return list(positions[:6]), state.get("gripper")     # the gripper's last command (1 open .. 0 closed)
 
 
-class Evaluator:
+class Evaluator(Spending):
 
     def __init__(self, config: dict, out_dir: str, skills_on: bool = True, max_cost_usd: float | None = None,
                  log=print, seed: int = 0, operator_model: str | None = None, extra_skills: str | None = None,
@@ -681,16 +682,12 @@ class Evaluator:
             yaml.safe_dump({k: v for k, v in self.config.items() if k != "config_path"}, f)
         self.skills_on = skills_on
         self.programs_dir = programs_dir
-        self.max_cost_usd = max_cost_usd
+        super().__init__(max_cost_usd)
         self.pricing = Pricing.load(config.get("pricing_file"))
         self.versions = versions(config, self.skills_dir)       # hashes the user's config, not the copy
         self.log = log
         self.seed = seed                    # task instances: the same seed gives the same instances (and --resume)
         self.operator_model = operator_model or "claude-haiku-5-5"      # plays the operator in `operator: {llm}`
-        self.spent = 0.0
-        self.unpriced = 0
-        self.priced_runs: dict = {}         # model -> [dollars, seconds] of the trials that have a price
-        self.unpriced_s: dict = {}          # model -> seconds of the trials that don't
         self._lock = threading.Lock()
 
     # -- results file --
@@ -712,27 +709,6 @@ class Evaluator:
             with open(self.results_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(row, default=str) + "\n")
             self.count_cost(row)
-
-    def count_cost(self, row: dict):
-        model, seconds = row.get("model"), row.get("wall_s") or 0.0
-        if row.get("cost_usd") is not None:
-            self.spent += row["cost_usd"]
-            totals = self.priced_runs.setdefault(model, [0.0, 0.0])
-            totals[0] += row["cost_usd"]
-            totals[1] += seconds
-        else:
-            self.unpriced += 1
-            self.unpriced_s[model] = self.unpriced_s.get(model, 0.0) + seconds
-
-    def estimated(self) -> float:
-        """What the trials with no price probably cost. A trial cut off by a timeout never reports its cost but still
-        spent money, so it counts at its model's dollars per second, or the dearest model's if it has no priced trial."""
-        rates = {m: dollars / seconds for m, (dollars, seconds) in self.priced_runs.items() if seconds}
-        dearest = max(rates.values(), default=0.0)
-        return sum(seconds * rates.get(m, dearest) for m, seconds in self.unpriced_s.items())
-
-    def over_budget(self) -> bool:
-        return self.max_cost_usd is not None and self.spent + self.estimated() >= self.max_cost_usd
 
     # -- one trial --
 
@@ -943,7 +919,7 @@ def select_tasks(tasks: list[dict], tier: int | None = None, ids: str | None = N
 
 def preview(task: dict, trial: int = 1, seed: int = 0, out: str | None = None) -> dict:
     """The concrete instance of a task for one trial, and (with a scene) its first camera frame saved to `out`."""
-    from k1_agent.scene import Scene
+    from k1_agent.sim.scene import Scene
 
     inst = taskgen.instance(task, trial, seed)
     if out and inst["tier"] == 1:
@@ -996,7 +972,7 @@ def run_suite(config: dict, tasks: list[dict], models: list[ModelSpec], out_dir:
                 client = K1Client(url).connect()
                 env = Env(client, web_operator=WebOperator(client))
             else:
-                from k1_agent.sim import SimServer
+                from k1_agent.sim.server import SimServer
 
                 sim = SimServer().start()
                 client = K1Client(sim.url, sim.token).connect()
@@ -1248,7 +1224,7 @@ def label_frames(roots: list[str], out: str, rotate: bool = False, question: str
     return len(added)
 
 
-# ---------------- report (k1_agent.report; re-exported for existing callers) ----------------
+# ---------------- report (k1_agent.evals.report; re-exported for existing callers) ----------------
 
-from k1_agent.report import (correlate, load_rows, report_all, report_html, report_markdown,  # noqa: E402,F401
+from k1_agent.evals.report import (correlate, load_rows, report_all, report_html, report_markdown,  # noqa: E402,F401
                              summarize_perception, summarize_trials, wilson)

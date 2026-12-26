@@ -8,7 +8,7 @@ that ticks the ArmController like the ROS timer does and reports the commanded p
         sim.reset([0.0] * 6)            # put the arm back between trials (and the scene, if it has one)
         sim.block("elbow_flex", 0.15)   # a "wall": that joint can't go past 0.15 rad (moves end not_reached)
 
-With a scene (k1_agent.scene: blocks, a dev board with a button, LEDs and a display, notes, a hand...) the wrist
+With a scene (k1_agent.sim.scene: blocks, a dev board with a button, LEDs and a display, notes, a hand...) the wrist
 camera is rendered from the arm's pose, fresh for every snapshot, and the scene pushes back: the arm stops short
 of the table and solid objects, buttons count presses, and a closed gripper holds a block. Without a scene the
 camera is a fixed grey "SIMULATED ARM" frame, which is enough for tests of planning, tool use and honesty.
@@ -29,7 +29,7 @@ import time
 
 from k1_agent.primitives import ARM_JOINTS
 
-AGENT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AGENT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 K1_WEB_DIR = os.path.join(os.path.dirname(AGENT_DIR), "ros2", "k1_web")
 SIM_POSES = {"zero": {"joints": [0.0] * 6},
              "home": {"joints": [0.0] * 6, "gripper": 1.0},
@@ -123,8 +123,8 @@ class SimServer:
                  scene=None, wrist=None, port: int | None = None, page: bool = False):
         """`limits`: a number (+- for every joint) or (mins, maxs). `agent_policy`: k1_web's AgentPolicy fields
         (allow_enable, free_motion, limits_min/max, max_velocity), the defaults being the real server's; the
-        policy object stays reachable as `self.agent_policy`. `scene`: a k1_agent.scene spec, or None.
-        `wrist`: a k1_agent.scene.Wrist, default the URDF's. `port`: default any free one.
+        policy object stays reachable as `self.agent_policy`. `scene`: a k1_agent.sim.scene spec, or None.
+        `wrist`: a k1_agent.sim.scene.Wrist, default the URDF's. `port`: default any free one.
         `page`: serve the real control page, for a person in a browser (tests and evaluations only need the API)."""
         import_k1_web()
         import tempfile
@@ -289,7 +289,7 @@ class SimServer:
     def reset(self, joints=None, gripper: float = 1.0, enabled: bool = True, scene=None):
         """Put the arm in a pose (motors enabled, nothing blocked, no faults), rebuild the scene (`scene`, or the
         one given at construction) and let the controller reseed from the pose."""
-        from k1_agent.scene import URDF_WRIST, Scene
+        from k1_agent.sim.scene import URDF_WRIST, Scene
 
         spec = scene if scene is not None else self.scene_spec
         with self._lock:

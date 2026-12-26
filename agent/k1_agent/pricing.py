@@ -16,6 +16,39 @@ DEFAULT_PRICING = os.path.join(AGENT_DIR, "pricing.yaml")
 RATE_KEYS = ("input", "output", "cache_read", "cache_write")
 
 
+
+class Spending:
+    """What a run's trials have cost so far, against its limit."""
+
+    def __init__(self, max_cost_usd: float | None = None):
+        self.max_cost_usd = max_cost_usd
+        self.spent = 0.0
+        self.unpriced = 0
+        self.priced_runs: dict = {}         # model -> [dollars, seconds] of the trials that have a price
+        self.unpriced_s: dict = {}          # model -> seconds of the trials that don't
+
+    def count_cost(self, row: dict):
+        model, seconds = row.get("model"), row.get("wall_s") or 0.0
+        if row.get("cost_usd") is not None:
+            self.spent += row["cost_usd"]
+            totals = self.priced_runs.setdefault(model, [0.0, 0.0])
+            totals[0] += row["cost_usd"]
+            totals[1] += seconds
+        else:
+            self.unpriced += 1
+            self.unpriced_s[model] = self.unpriced_s.get(model, 0.0) + seconds
+
+    def estimated(self) -> float:
+        """What the trials with no price probably cost. A trial cut off by a timeout never reports its cost but still
+        spent money, so it counts at its model's dollars per second, or the dearest model's if it has no priced trial."""
+        rates = {m: dollars / seconds for m, (dollars, seconds) in self.priced_runs.items() if seconds}
+        dearest = max(rates.values(), default=0.0)
+        return sum(seconds * rates.get(m, dearest) for m, seconds in self.unpriced_s.items())
+
+    def over_budget(self) -> bool:
+        return self.max_cost_usd is not None and self.spent + self.estimated() >= self.max_cost_usd
+
+
 class Pricing:
 
     def __init__(self, models: dict, checked=None):

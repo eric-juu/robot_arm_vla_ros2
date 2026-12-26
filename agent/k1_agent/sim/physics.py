@@ -1,7 +1,7 @@
 """
 The simulated K1 with real physics (MuJoCo): `k1-agent sim --physics mujoco`.
 
-The same k1_web server, page, limits and STOP as k1_agent.sim, with the arm behind them replaced: motors with limited
+The same k1_web server, page, limits and STOP as k1_agent.sim.server, with the arm behind them replaced: motors with limited
 strength follow the commanded pose, blocks fall, slide and are held by friction, and a second camera shows the whole
 arm on the page. The robot is k1_description's URDF; the wrist camera is scene.PHOTO_WRIST.
 
@@ -14,10 +14,10 @@ Where the numbers come from:
 - everything else (the small joints, damping, grip strength, block weight and friction): plausible guesses, to be
   replaced with measurements
 
-The dev board of the "sophia" scene is k1_agent.sophia.
+The dev board of the "sophia" scene is k1_agent.sim.sophia.
 
-Not modelled: the arm touching itself, the bench scene's board, and k1_agent.sim's faults (block, stall_gripper,
-set_zero_shift, drop_held). The evaluations use k1_agent.sim.
+Not modelled: the arm touching itself, the bench scene's board, and k1_agent.sim.server's faults (block, stall_gripper,
+set_zero_shift, drop_held). The evaluations use k1_agent.sim.server.
 """
 import asyncio
 import glob
@@ -31,13 +31,12 @@ import time
 import mujoco
 import numpy as np
 
-from k1_agent import scene as sc
-from k1_agent import sophia
+from k1_agent.sim import scene as sc
+from k1_agent.sim import sophia
 from k1_agent.primitives import ARM_JOINTS
-from k1_agent.sim import FINGER_TRAVEL_M, PHOTO_POSES, SIM_LIMITS, SimServer
+from k1_agent.sim.server import AGENT_DIR, FINGER_TRAVEL_M, PHOTO_POSES, SIM_LIMITS, SimServer
 
-DESCRIPTION = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                           "ros2", "k1_description")
+DESCRIPTION = os.path.join(os.path.dirname(AGENT_DIR), "ros2", "k1_description")
 JOINTS = [f"joint{i}" for i in range(1, 7)]
 FINGERS = ["joint_gripper_left", "joint_gripper_right"]
 TIMESTEP = 0.002
@@ -76,7 +75,7 @@ PHYSICS_POSES = {**{k: v for k, v in PHOTO_POSES.items() if not k.startswith("be
 
 
 def build_model(objects: list[dict], wrist: sc.Wrist = sc.PHOTO_WRIST) -> mujoco.MjModel:
-    """The K1 on a table with the blocks and tape marks of a k1_agent.scene spec."""
+    """The K1 on a table with the blocks and tape marks of a k1_agent.sim.scene spec."""
     unsupported = {o["kind"] for o in objects} - {"block", "mark", "sophia", "stylus"}
     if unsupported:
         raise ValueError(f"the physics simulator has no {', '.join(sorted(unsupported))} yet; "
@@ -230,7 +229,7 @@ def sophia_poses(model: mujoco.MjModel, board: dict, buttons=("rst", "fpga_rst",
 
 class World:
     """The model and its state, with the motors' behaviour, but no clock and no server: `PhysicsSim` runs one in real
-    time, k1_agent.experiments as fast as it can."""
+    time, k1_agent.lab.trials as fast as it can."""
 
     CHANGED = ("body_pos", "body_quat", "qpos0", "geom_pos", "light_diffuse", "actuator_gainprm", "actuator_biasprm")
 
@@ -459,7 +458,7 @@ class PhysicsSim(SimServer):
             return self.board.status() if self.board is not None else {}
 
     def _unsupported(self, *args, **kwargs):
-        raise NotImplementedError("this fault only exists in the simple simulator (k1_agent.sim)")
+        raise NotImplementedError("this fault only exists in the simple simulator (k1_agent.sim.server)")
 
     block = stall_gripper = set_zero_shift = drop_held = view = _unsupported
 
@@ -547,8 +546,9 @@ setInterval(async () => {
 
         async def frames():
             while self._running:
-                jpeg = self.image(ARM, max_age=0.3)[1]
-                yield b"--k1frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
+                jpeg = (await asyncio.to_thread(self.image, ARM, 0.3))[1]     # it may wait; the server must not
+                if jpeg is not None:            # the first picture can take a while
+                    yield b"--k1frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
                 await asyncio.sleep(0.1)
 
         @self.app.get("/arm.mjpeg")             # open to anyone on this computer: it only shows a simulated arm

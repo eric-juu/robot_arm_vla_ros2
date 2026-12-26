@@ -56,7 +56,7 @@ readForm.kept = {};         // name and seed of an imported file
 
 $("export").addEventListener("click", () => {
   try {
-    const spec = readForm(), url = URL.createObjectURL(new Blob([JSON.stringify(spec, null, 1)], {type: "application/json"}));
+    const {who, ...spec} = readForm(), url = URL.createObjectURL(new Blob([JSON.stringify(spec, null, 1)], {type: "application/json"}));
     Object.assign(document.createElement("a"), {href: url, download: `${spec.name.replace(/[^\w-]+/g, "-")}.json`}).click();
     URL.revokeObjectURL(url);
   } catch (e) { say(e.message, true); }

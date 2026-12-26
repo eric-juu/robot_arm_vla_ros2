@@ -290,7 +290,7 @@ def report_markdown(trials: list[dict], perception: list[dict], extra: list[str]
 
 def report_sections(rows: list[dict]) -> list[str]:
     """The sections after the main tables: long tasks, decision probes, bench incidents (those with rows)."""
-    from k1_agent import incidents, probes
+    from k1_agent.evals import incidents, probes
 
     return [s for s in (horizon_markdown(rows), diagnosis_markdown(rows), probes.report(rows), incidents.report(rows))
             if s]

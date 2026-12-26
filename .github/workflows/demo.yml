@@ -1,4 +1,4 @@
-# Builds the simulator demo (agent/k1_agent/demo.py) and publishes it on GitHub Pages. Only runs when started by hand:
+# Builds the showcase (showcase/, with agent/k1_agent/demo.py) and publishes it on GitHub Pages. Only runs when started by hand:
 # Actions > "Publish the demo" > Run workflow. Needs Settings > Pages > Source: GitHub Actions.
 name: Publish the demo
 on: workflow_dispatch

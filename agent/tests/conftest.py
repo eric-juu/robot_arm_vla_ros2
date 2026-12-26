@@ -1,5 +1,5 @@
 """
-Tests run against the simulated arm (k1_agent.sim.SimServer): the real k1_web FastAPI app, no ROS, on a free local
+Tests run against the simulated arm (k1_agent.sim.server.SimServer): the real k1_web FastAPI app, no ROS, on a free local
 port, with a thread that ticks the ArmController like the ROS timer does.
 """
 import os
@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 pytest.importorskip("fastapi")
 pytest.importorskip("uvicorn")
 
-from k1_agent.sim import SimServer  # noqa: E402
+from k1_agent.sim.server import SimServer  # noqa: E402
 
 TOKEN = "agent-test-token-0123"
 TEST_POSES = {"home": {"joints": [0.1, 0.0, 0.0, 0.0, 0.0, 0.0], "gripper": 1.0}}

@@ -23,7 +23,8 @@ test = ["pytest", "fastapi", "uvicorn", "httpx"]
 k1-agent = "k1_agent.cli:main"
 
 [tool.setuptools]
-packages = ["k1_agent", "k1_agent.providers"]
+packages = ["k1_agent", "k1_agent.providers", "k1_agent.sim", "k1_agent.lab", "k1_agent.evals"]
 
 [tool.setuptools.package-data]
-k1_agent = ["assets/*.jpg", "assets/studio/*", "assets/demo/*"]
+"k1_agent.sim" = ["assets/*.jpg", "assets/control/*"]
+"k1_agent.lab" = ["page/*"]

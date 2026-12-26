@@ -10,9 +10,9 @@ pytest.importorskip("PIL")
 
 from k1_agent import vision  # noqa: E402
 from k1_agent.client import K1Client  # noqa: E402
-from k1_agent.physics import ARM, PHYSICS_POSES, PhysicsSim, build_model  # noqa: E402
+from k1_agent.sim.physics import ARM, PHYSICS_POSES, PhysicsSim, build_model  # noqa: E402
 from k1_agent.primitives import Primitives  # noqa: E402
-from k1_agent.scene import SCENES  # noqa: E402
+from k1_agent.sim.scene import SCENES  # noqa: E402
 
 OVERVIEW = PHYSICS_POSES["overview"]["joints"]
 

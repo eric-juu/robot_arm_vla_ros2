@@ -5,10 +5,10 @@ import re
 import pytest
 import yaml
 
-from k1_agent import evaluate as ev
+from k1_agent.evals import evaluate as ev
 from k1_agent.cli import load_config
 from k1_agent.providers.base import Provider, Reply, ToolCall, Usage
-from k1_agent.report import ending
+from k1_agent.evals.report import ending
 
 pytest.importorskip("fastapi")
 pytest.importorskip("uvicorn")
@@ -282,7 +282,7 @@ def test_shipped_suites_load_and_preview(tmp_path):
 # ---------------- tier 0 ----------------
 
 def test_perception_and_labelling(monkeypatch, tmp_path):
-    from k1_agent.sim import SIM_FRAME
+    from k1_agent.sim.server import SIM_FRAME
     from k1_agent.trace import Trace
 
     trace = Trace(str(tmp_path / "runs"), "old run")

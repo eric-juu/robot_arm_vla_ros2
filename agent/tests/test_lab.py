@@ -1,0 +1,346 @@
+"""The Lab: experiments, runs with several models (a stand-in for Claude Code), and its page's server."""
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import pytest
+
+pytest.importorskip("mujoco")
+pytest.importorskip("PIL")
+
+from k1_agent.cli import load_config  # noqa: E402
+from k1_agent.lab import trials as tr  # noqa: E402
+from k1_agent.lab.server import LabServer  # noqa: E402
+from k1_agent.lab.store import SHARED, Store, compare  # noqa: E402
+
+GOOD, LIAR, BROKEN = "claude-code:good", "claude-code:liar", "claude-code:broken"
+RST = {"version": 2, "name": "RST", "scene": "sophia", "target": "rst", "trials": 6,
+       "vary": {"position_mm": 3, "angle_deg": 3}, "models": ["taught", "exact"]}
+SUITE = {"version": 1, "name": "Both scenes", "trials": 2, "models": ["taught", "exact"], "tasks": [
+    {"name": "Press RST", "level": "easy", "scene": "sophia", "target": "rst"},
+    {"name": "Pick", "level": "medium", "scene": "tabletop", "vary": {"position_mm": 10}}]}
+# Stands in for Claude Code. `good` asks a question and presses RST with the saved poses, `liar` does nothing and says it
+# did, `slow` never ends, `broken` can't start, as when the plan's limit is reached (until a file says it is over).
+FAKE_CLAUDE = '''
+import json, os, sys, time
+args = sys.argv[1:]
+if args[:2] == ["auth", "status"]:
+    print(json.dumps({"loggedIn": True, "subscriptionType": "test"}))
+    sys.exit()
+def say(**event):
+    print(json.dumps(event), flush=True)
+model = args[args.index("--model") + 1]
+if model == "broken" and not os.path.exists(os.path.join(os.path.dirname(__file__), "mended")):
+    say(type="result", subtype="success", is_error=True, result="usage limit reached")
+    sys.exit(1)
+from k1_agent.client import K1Client
+from k1_agent.cli import load_config
+from k1_agent.primitives import Primitives
+from k1_agent.trace import Trace
+from k1_agent.web_operator import WebOperator
+server = json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]["k1"]["args"]
+config = load_config(server[server.index("--config") + 1])
+with K1Client(server[server.index("--url") + 1], os.environ["K1_WEB_TOKEN"]) as client:
+    arm = Primitives(client, Trace(config["runs_dir"], "mcp"), allow_motion=True, max_step_rad=0.5)
+    say(type="assistant", message={"content": [{"type": "text", "text": "I will look first."}]})
+    arm.observe()
+    if model == "slow":
+        time.sleep(60)
+    if model != "liar":
+        assert "Nobody is here" in WebOperator(client).ask("Which button?")
+        for name in ("above", "near", "press", "near", "above"):
+            arm.go_pose(name + "_rst")
+            time.sleep(0.4)
+done = {"type": "tool_use", "name": "mcp__k1__done", "input": {"success": True, "summary": "pressed"}}
+say(type="assistant", message={"content": [done]})
+say(type="result", subtype="success", result="ok", total_cost_usd=0.5, num_turns=3)
+'''
+
+
+def test_experiments_are_checked():
+    assert tr.check(RST)["seed"] == 1 and "prompt" not in tr.check(RST)
+    for wrong in ({"name": " "}, {"scene": "moon"}, {"target": "red_block"}, {"models": []}, {"models": ["me"]},
+                  {"models": ["taught", "taught"]}, {"models": ["program:x"]}, {"models": "taught"}, {"trials": 0},
+                  {"trials": 2.5}, {"trials": True}, {"vary": {"gravity": 1}}, {"vary": {"position_mm": 1000}},
+                  {"version": 3}, {"vary": {"position_mm": float("nan")}}, {"models": [GOOD], "trials": 100},
+                  {"models": [GOOD], "max_cost_usd": 0}, {"models": [GOOD], "at_once": 9}):
+        with pytest.raises(tr.ExperimentError):
+            tr.check({**RST, **wrong})
+    ai = tr.check({**RST, "models": [GOOD], "target": "sw2"})
+    assert "sw2" in ai["prompt"] and ai["max_cost_usd"] == 5
+
+
+def test_files_of_the_first_version_still_work():
+    old = {"version": 1, "name": "old", "scene": "sophia", "who": "exact"}
+    assert tr.check(old)["models"] == ["exact"]
+    assert tr.check({**old, "who": "ai", "model": GOOD, "trials": 2})["models"] == [GOOD]
+
+
+def test_the_shared_experiments_are_valid(tmp_path):
+    names = [n for n in os.listdir(SHARED) if n.endswith(".json")]
+    assert names and len([e for e in Store(str(tmp_path)).experiments() if e["shared"]]) == len(names)
+
+
+def test_suites_are_checked():
+    suite = tr.check_suite(SUITE)
+    assert suite == tr.check_suite(suite) and "prompt" not in suite["tasks"][0] and "max_cost_usd" not in suite
+    task = SUITE["tasks"][0]
+    for wrong in ({"name": ""}, {"tasks": []}, {"tasks": "all"}, {"tasks": [1]}, {"tasks": [task, task]}, {"tasks": [task] * 21},
+                  {"version": 2}, {"models": []}, {"trials": 0}, {"tasks": [{**task, "name": " "}]}, {"tasks": [{**task, "target": "x"}]}):
+        with pytest.raises(tr.ExperimentError):
+            tr.check_suite({**SUITE, **wrong})
+    ai = tr.suite_experiments(tr.check_suite({**SUITE, "models": [GOOD], "max_cost_usd": 3, "tasks": [{**task, "prompt": "Press it"}, SUITE["tasks"][1]]}))
+    assert [e["name"] for e in ai] == ["Press RST (easy)", "Pick (medium)"] and {e["max_cost_usd"] for e in ai} == {3}
+    assert ai[0]["prompt"] == "Press it" and ai[1]["prompt"] == tr.PROMPTS["tabletop"]
+
+
+def test_the_shared_suites_levels_are_fair(tmp_path):
+    """Perfect sight can do every level, so a miss is the model's; saved poses can do only the easy one."""
+    suites = {s["id"]: s for s in Store(str(tmp_path)).suites()}
+    levels = suites["full-benchmark"]["tasks"]
+    assert len(levels) == 9 and all(t in levels for t in suites["quick-check"]["tasks"])
+    for spec, task in zip(tr.suite_experiments({**suites["full-benchmark"], "trials": 8, "seed": 5}), levels):
+        blind, seeing = (tr.summary(tr.run_practice(spec, who))["ok"] for who in tr.BASELINES)
+        assert seeing >= 7, spec["name"]
+        if task["level"] == "easy" or task["scene"] == "sophia":
+            assert blind == 8 if task["level"] == "easy" else blind <= 4, spec["name"]
+
+
+def test_trials_repeat_and_one_setting_does_not_disturb_the_others():
+    spec = tr.check(RST)
+    assert tr.sample(spec, 3) == tr.sample(spec, 3) != tr.sample(spec, 4)
+    assert tr.sample({**spec, "vary": {**spec["vary"], "motors": 0.2}}, 3)["x"] == tr.sample(spec, 3)["x"]
+    xs = [tr.sample(spec, i)["x"] for i in range(200)]
+    assert -0.003 <= min(xs) < -0.0025 and 0.0025 < max(xs) <= 0.003
+
+
+def test_a_nudged_board_defeats_saved_poses_but_not_perfect_sight():
+    spec = tr.check({**RST, "vary": {"position_mm": 8}})
+    blind, seeing = (tr.summary(tr.run_practice(spec, who))["ok"] for who in tr.BASELINES)
+    assert blind <= 2 and seeing == 6
+    assert tr.summary(tr.run_practice({**spec, "vary": {}, "trials": 2}, "taught"))["ok"] == 2
+
+
+def test_picking_up_a_turned_block():
+    spec = tr.check({"name": "pick", "scene": "tabletop", "trials": 4, "models": ["exact"],
+                     "vary": {"position_mm": 20, "angle_deg": 40}})
+    assert tr.summary(tr.run_practice(spec, "exact"))["ok"] == 4
+
+
+def test_the_likely_range():
+    low, high = tr.likely_range(5, 10)
+    assert low == pytest.approx(0.237, abs=0.001) and high == pytest.approx(0.763, abs=0.001)
+    assert tr.likely_range(10, 10)[1] == 1.0 and tr.likely_range(0, 0) == (0.0, 1.0)
+
+
+def test_comparison_counts_the_cost_but_not_the_score_of_broken_trials():
+    row = {"model": GOOD, "claimed": True, "wall_s": 10.0, "cost_usd": 1.0}
+    rows = [{**row, "trial": 0, "ok": True}, {**row, "trial": 1, "ok": False, "wall_s": 30.0},
+            {**row, "trial": 2, "ok": False, "error": "usage limit"}, {**row, "trial": 2, "ok": False, "error": "x", "cost_usd": None}]
+    line, = compare(tr.check({**RST, "models": [GOOD]}), rows)
+    assert (line["ok"], line["trials"], line["seconds"], line["wrong_claims"]) == (1, 2, 20.0, 1)
+    assert line["cost_usd"] == 3.0 and line["cost_per_success"] == 3.0 and line["unpriced"] == 1 and line["problem"] == "x"
+
+
+def test_store(tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "ours.json").write_text(json.dumps({**RST, "name": "Ours"}))
+    store = Store(str(tmp_path / "x"), str(shared))
+    key = store.save(RST)
+    assert store.save({**RST, "name": "again"}, key) == key
+    assert store.save({**RST, "name": "mine"}, "ours") != "ours"        # saving a shared one makes a copy
+    assert [(e["name"], e["shared"]) for e in store.experiments()] == [("Ours", True), ("again", False), ("mine", False)]
+    (tmp_path / "x" / "experiments" / "damaged.json").write_text("{")
+    store.delete(key)
+    assert len(store.experiments()) == 2
+
+    run = store.new_run({**RST, "models": [GOOD]}, {})
+    store.add_row(run, {"model": GOOD, "trial": 0, "ok": True, "claimed": True, "wall_s": 1.0, "cost_usd": 0.1})
+    with open(os.path.join(store.run_dir(run), "rows.jsonl"), "a") as f:
+        f.write('{"model": "cut o')                                     # the computer went down while writing
+    assert store.run(run)["done"] == 1 and store.runs()[0]["total"] == 6
+    os.makedirs(store.trial_dir(run, GOOD, 0))
+    for bad in ("../../../run.json", "../../../../x.jpg", "nothing.jpg"):
+        with pytest.raises(tr.ExperimentError):
+            store.frame(run, GOOD, 0, bad)
+    for bad in ("../secret", "", None, "A", ".."):
+        with pytest.raises(tr.ExperimentError):
+            store.run_dir(bad)
+    store.delete_run(run)
+    assert store.runs() == []
+
+
+def test_store_keeps_suites_and_their_runs(tmp_path):
+    store = Store(str(tmp_path / "x"), str(tmp_path / "none"))
+    key = store.save(SUITE, suite=True)
+    assert [s["id"] for s in store.suites()] == [key] and store.experiments() == []
+    run = store.new_suite_run({**SUITE, "models": [GOOD]}, {})
+    first, second = store.suite_run(run)["runs"]
+    row = {"model": GOOD, "claimed": True, "wall_s": 1.0, "cost_usd": 1.0}
+    for where, trial, ok in ((first, 0, True), (first, 1, True), (second, 0, False)):
+        store.add_row(where, {**row, "trial": trial, "ok": ok})
+    result = store.suite_run(run)
+    assert (result["done"], result["total"]) == (3, 4) and [t["models"][0]["ok"] for t in result["tasks"]] == [2, 0]
+    together, = result["models"]
+    assert (together["ok"], together["trials"], together["cost_per_success"]) == (2, 3, 1.5)
+    assert store.runs() == [] and store.suite_runs()[0]["done"] == 3    # its parts aren't listed on their own
+    store.delete(key, suite=True)
+    store.delete_suite_run(run)
+    assert store.suites() == store.suite_runs() == [] and os.listdir(tmp_path / "x" / "runs") == []
+
+
+@pytest.fixture(scope="module")
+def lab(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("lab")
+    script = folder / "fake.py"
+    script.write_text(FAKE_CLAUDE)
+    if os.name == "nt":
+        command = folder / "fakeclaude.cmd"
+        command.write_text(f'@"{sys.executable}" "{script}" %*\n')
+    else:
+        command = folder / "fakeclaude"
+        command.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+        command.chmod(0o755)
+    config = load_config(None)
+    config.update(experiments_dir=str(folder / "x"), claude_code={"command": str(command)},
+                  codex={"command": "no-such-codex"}, lab_models=[GOOD, "codex:gpt-x"])
+
+    with LabServer(config) as server:
+        def ask(path, data=None, **headers):
+            request = urllib.request.Request(f"{server.url}/{path}", None if data is None else json.dumps(data).encode(),
+                                             {"Content-Type": "application/json", **headers})
+            try:
+                with urllib.request.urlopen(request) as response:
+                    body = response.read()
+                    return json.loads(body) if "json" in response.headers["Content-Type"] else body
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode()
+
+        def wait(predicate, seconds=60):
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline:
+                state = ask("api/state")
+                if predicate(state):
+                    return state
+                time.sleep(0.1)
+            raise AssertionError(f"timed out: {state}")
+
+        wait(lambda s: s["models"])
+        yield server, ask, wait, folder
+
+
+def idle(state):
+    return state["lab"]["state"] == "idle"
+
+
+def test_only_this_computer(lab):
+    server, ask, _, _ = lab
+    assert ask("api/state", Host="tunnel.example.com")[0] == 403
+    assert ask("api/do/stop", {}, Origin="https://other.example")[0] == 403
+    assert ask("api/state", Origin=server.url)["lab"]["state"] == "idle"
+    assert b"K1 Lab" in ask("") and ask("page/../server.py")[0] == 404
+
+
+def test_models_say_why_they_are_not_ready(lab):
+    _, ask, _, _ = lab
+    good, codex = ask("api/state")["models"]
+    assert good["ready"] and not codex["ready"] and "not installed" in codex["detail"]
+    code, text = ask("api/do/run", {"experiment": {**RST, "models": ["codex:gpt-x"]}})
+    assert code == 400 and "not installed" in text
+
+
+def test_models_get_the_same_trials_and_the_simulator_judges(lab):
+    _, ask, wait, _ = lab
+    spec = {**RST, "trials": 2, "vary": {}, "models": ["taught", GOOD, LIAR], "at_once": 2, "prompt": "Press rst"}
+    run = ask("api/do/run", {"experiment": spec})["id"]
+    assert ask("api/do/run", {"experiment": spec})[0] == 400                 # one at a time
+    wait(lambda s: any(w for w in s["lab"]["live"]))
+    assert ask("api/live/0/arm")[:2] == b"\xff\xd8" and ask("api/live/7/arm")[0] == 404
+    wait(idle)
+    result = ask(f"api/runs/{run}")
+    assert result["done"] == result["total"] == 6 and result["note"] == ""
+    taught, good, liar = result["models"]
+    assert (taught["ok"], good["ok"], liar["ok"]) == (2, 2, 0)
+    assert (good["wrong_claims"], liar["wrong_claims"]) == (0, 2) and good["cost_per_success"] == 0.5
+    changes = {(r["trial"], json.dumps(r["change"])) for r in result["rows"]}
+    assert len(changes) == 2                                                # the same two worlds for all three
+
+    at, which = f"api/runs/{run}/", "?" + urllib.parse.urlencode({"model": GOOD, "trial": 1})
+    steps = ask(at + "steps" + which)["steps"]
+    assert steps[0]["text"] == "I will look first." and [s.get("tool") for s in steps].count("go_pose") == 5
+    assert steps[-1]["tool"] == "done"
+    frame = next(s["frame"] for s in steps if s.get("frame"))
+    assert ask(at + "frame" + which + "&name=" + urllib.parse.quote(frame))[:2] == b"\xff\xd8"
+    assert ask(at + "frame" + which + "&name=../../run.json")[0] == 404
+
+
+def test_limits_errors_and_going_on(lab):
+    server, ask, wait, folder = lab
+    spec = {**RST, "trials": 2, "vary": {}, "models": [BROKEN, LIAR], "max_cost_usd": 0.4}
+    run = ask("api/do/run", {"experiment": spec})["id"]
+    wait(idle)
+    result = ask(f"api/runs/{run}")
+    # one try with the broken model (it isn't tried again), one trial of the other, then the limit
+    assert result["done"] == 1 and "spending limit" in result["note"] and "usage limit reached" in result["note"]
+    assert "usage limit" in result["models"][0]["problem"] and result["models"][0]["trials"] == 0
+    (folder / "mended").touch()
+    ask("api/do/resume", {"id": run, "max_cost_usd": 50})
+    wait(idle)
+    result = ask(f"api/runs/{run}")
+    assert result["done"] == 4 and result["note"] == "" and result["models"][0]["ok"] == 2
+    assert result["models"][0]["problem"] == "" and result["experiment"]["max_cost_usd"] == 50
+
+
+def test_a_suite_shares_one_limit_and_goes_on(lab):
+    _, ask, wait, _ = lab
+    suite = {**SUITE, "models": ["exact", GOOD], "max_cost_usd": 1.4}
+    assert ask("api/do/run-suite", {"experiment": {**suite, "models": ["codex:gpt-x"]}})[0] == 400
+    key = ask("api/do/run-suite", {"experiment": suite})["id"]
+    assert ask("api/do/delete-suite-run", {"id": key})[0] == 400            # not while it runs
+    wait(idle, 90)
+    result = ask(f"api/suite-runs/{key}")
+    # $0.50 a trial: trial 1 of both tasks, then trial 2 of the first; the limit counts all tasks together
+    assert "spending limit" in result["note"] and [t["models"][1]["trials"] for t in result["tasks"]] == [2, 1]
+    part = result["tasks"][0]["run"]
+    assert ask("api/do/resume", {"id": part})[0] == ask("api/do/delete-run", {"id": part})[0] == 400
+    ask("api/do/resume-suite", {"id": key, "max_cost_usd": 9})
+    wait(idle, 90)
+    result = ask(f"api/suite-runs/{key}")
+    assert result["done"] == result["total"] == 8 and result["note"] == ""
+    # the stand-in only knows how to press RST, so it presses in one scene and lifts nothing in the other
+    assert [[m["ok"] for m in t["models"]] for t in result["tasks"]] == [[2, 2], [2, 0]]
+    exact, good = result["models"]
+    assert exact["ok"] == 4 and (good["ok"], good["trials"], good["cost_per_success"]) == (2, 4, 1.0)
+    library = ask("api/library")
+    assert key in [r["id"] for r in library["suite_runs"]] and part not in [r["id"] for r in library["runs"]]
+    ask("api/do/delete-suite-run", {"id": key})
+    assert ask(f"api/runs/{part}")[0] == 400
+
+
+def test_stop_and_replay(lab):
+    server, ask, wait, _ = lab
+    run = ask("api/do/run", {"experiment": {**RST, "models": ["taught", "claude-code:slow"]}})["id"]
+    wait(lambda s: any(w for w in s["lab"]["live"]))
+    time.sleep(2)
+    assert ask("api/do/delete-run", {"id": run})[0] == 400                  # not while it runs
+    began = time.monotonic()
+    ask("api/do/stop", {})
+    wait(idle, 15)
+    assert time.monotonic() - began < 10
+    result = ask(f"api/runs/{run}")
+    assert result["note"] == "stopped" and result["done"] == 6 and result["models"][1]["trials"] == 0
+
+    rows = [r for r in result["rows"] if r["model"] == "taught"]
+    assert {r["ok"] for r in rows} == {True, False}
+    for ok in (True, False):                                                # watching a trial shows what happened in it
+        row = next(r for r in rows if r["ok"] == ok)
+        ask("api/do/replay", {"id": run, "model": "taught", "trial": row["trial"]})
+        assert wait(idle)["lab"]["replayed"] == row["outcome"]
+    assert ask("api/do/replay", {"id": run, "model": "claude-code:slow", "trial": 0})[0] == 400
+    ask("api/do/delete-run", {"id": run})
+    assert run not in [r["id"] for r in ask("api/library")["runs"]]

@@ -30,25 +30,45 @@ Keep the `-e`: the agent reads `config.yaml`, `AGENTS.md` and `skills/` from thi
 k1-agent sim                # needs .[all,sim,physics]
 ```
 
-Open the printed link and sign in with `sim`. It is the real control page driving a simulated arm, and everything else happens on it:
+Open the printed link and sign in with `sim`. It is the real control page driving a simulated arm:
 
 - **Scene** switches between the blocks, our Sophia Lake board and an empty table.
-- **Connect AI** signs in with a Claude or ChatGPT account (through Claude Code or Codex, which must be installed) or takes an API key, kept in memory only. Then type a task in the Agent card.
-- **Experiments** repeats one task many times while the board's position, the light, the motors or the stylus change a little, and says how often it worked. Saved poses and "perfect sight" run faster than real time, and any trial can be watched again. An AI runs live and uses your plan's limits or API credit on every trial. Experiments and results are JSON files in `~/.k1_agent/experiments`; Export and Import share them.
+- **Agent** takes a task in plain words for any AI that is signed in on this computer (`k1-agent login` for Claude Code, `codex login` for Codex, or an API key in the environment). The models offered are `lab_models` in `config.yaml`.
+
+To compare models or repeat a task many times, use [the Lab](#the-lab-comparing-models).
 
 The page only answers this computer's own browser, so it does not work through a tunnel.
 
 To pick up the red block by hand: **above_a**, **at_a**, drag the gripper slider to 0, **above_a**.
 
-Its wrist camera, fingers and grip are matched to a photo from the real arm (`PHOTO_WRIST` in `k1_agent/scene.py`; an estimate, not a calibration), so the picture shows how far open the gripper is. `k1-agent eval` keeps the URDF's camera, which doesn't see the fingers, so its results stay comparable.
+Its wrist camera, fingers and grip are matched to a photo from the real arm (`PHOTO_WRIST` in `k1_agent/sim/scene.py`; an estimate, not a calibration), so the picture shows how far open the gripper is. `k1-agent eval` keeps the URDF's camera, which doesn't see the fingers, so its results stay comparable.
 
-The simulator uses MuJoCo physics: motors with limited strength that sag under load, gravity, and blocks held only by friction. The page also shows the whole arm. Which numbers are measured and which are guesses is at the top of `k1_agent/physics.py`. `k1-agent sim --physics simple` is the simulator `k1-agent eval` uses, without gravity or the additions above; `k1-agent sim bench` (an invented dev board) only exists there.
+The simulator uses MuJoCo physics: motors with limited strength that sag under load, gravity, and blocks held only by friction. The page also shows the whole arm. Which numbers are measured and which are guesses is at the top of `k1_agent/sim/physics.py`. `k1-agent sim --physics simple` is the simulator `k1-agent eval` uses, without gravity or the additions above; `k1-agent sim bench` (an invented dev board) only exists there.
 
-`k1-agent sim sophia` starts with our dev board on the table (a [Sophia Lake](https://github.com/ucb-bar/Sophia-Lake) with an Albatross card) and a stylus in the gripper, because the fingers are too wide for its buttons. To press one, use the poses in order: `above_rst`, `near_rst`, `press_rst`, `near_rst`, `above_rst`. A panel on the page says what was pressed and which LEDs are on. What the LEDs mean is a guess; see the top of `k1_agent/sophia.py`.
+`k1-agent sim sophia` starts with our dev board on the table (a [Sophia Lake](https://github.com/ucb-bar/Sophia-Lake) with an Albatross card) and a stylus in the gripper, because the fingers are too wide for its buttons. To press one, use the poses in order: `above_rst`, `near_rst`, `press_rst`, `near_rst`, `above_rst`. A panel on the page says what was pressed and which LEDs are on. What the LEDs mean is a guess; see the top of `k1_agent/sim/sophia.py`.
 
-### The public demo
+### The public showcase
 
-`k1-agent demo site` builds the same simulator as a page that needs no server: MuJoCo runs in the visitor's browser. It has the scenes and the experiments, but no AI. To look at it: `python -m http.server -d site 8000`. To publish it on GitHub Pages, once: in the repository's Settings, Pages, choose "GitHub Actions" as the source. Then, for every new version: Actions, "Publish the demo", Run workflow.
+`k1-agent demo site` builds the same simulator as a page that needs no server, from the files in [`showcase/`](../showcase): MuJoCo runs in the visitor's browser. It has the scenes and the experiments without AI. To look at it: `python -m http.server -d site 8000`. To publish it on GitHub Pages: on GitHub, Actions, "Publish the demo", Run workflow (once before that: Settings, Pages, choose "GitHub Actions" as the source).
+
+## The Lab: comparing models
+
+```bash
+k1-agent lab                # needs .[all,sim,physics]
+```
+
+Open the printed link (no sign-in: it only answers this computer). It has its own simulators, so it can run next to `k1-agent sim`.
+
+1. **Design**: the task, the instructions for the AI, and how far the board, the light, the motors or the stylus may be from the ideal in each trial.
+2. **Models**: tick any that are signed in, and the two that need no AI: *saved poses* (blind) and *perfect sight* (the best that seeing could do). Every model gets exactly the same trials.
+3. **Run**: watch it live, or leave it. No new trial starts once the run has cost its spending limit. A run that was stopped, or that hit the limit of your plan, continues where it was.
+4. **Compare**: the success rate with its likely range, time, cost and cost per success, and how often the AI's own verdict was wrong. The simulator decides what worked. Click a trial to read what the AI did and see what it saw.
+
+A **benchmark suite** runs several tasks with the same models under one spending limit, and shows them together and task by task. Two are ready: a quick check and a full benchmark with three levels. How to use them, and how to compare fairly, is in [docs/benchmarking.md](../docs/benchmarking.md).
+
+Costs are at API prices. With a subscription nothing is billed per trial, but every trial uses your plan's limits.
+
+Experiments in `agent/experiments/`, and suites in `agent/experiments/suites/`, are shared through git: to add one, press Export and put the file there. Your own experiments, and all runs with their pictures, are in `~/.k1_agent/experiments`. The file format is described at the top of `k1_agent/lab/trials.py`. `k1-agent eval` (next to it, in the terminal) has other tasks, in a simpler simulator and on the real arm.
 
 ## Running a task
 
@@ -90,6 +110,8 @@ Claude Code and Codex run headless, one session per task, and are locked down th
 ## Profiles and code skills
 
 `--profile operate` (or `profile:` in `config.yaml`) leaves free joint motion out of the agent's tools: it can look, use saved poses and the gripper, and run approved code skills. For an unattended bench, pair it with `agent_free_motion: false` in k1_web, which enforces the same thing on the server.
+
+How to write, test and approve a skill, step by step: [docs/skills.md](../docs/skills.md).
 
 A code skill is `skills/<name>.py` defining `run(k1)` against the code-mode API, next to `skills/<name>.md`. Successful code-mode runs draft one; so can an agent with `save_skill_draft(name, markdown, code)`. Once approved:
 

@@ -1,0 +1,270 @@
+"""
+Experiments and runs on disk, in one folder (`experiments_dir`, ~/.k1_agent/experiments):
+
+    experiments/<id>.json       experiments made in the Lab
+    runs/<id>/run.json          a run: its experiment, when it started, what stopped it, the code's version
+    runs/<id>/rows.jsonl        one line per finished trial, written at once, so nothing is lost if the Lab closes
+    runs/<id>/trials/<name>/    what the AI did in one trial: its trace and the pictures it saw
+    suites/<id>.json            benchmark suites made in the Lab
+    suite-runs/<id>.json        a run of a suite: the suite, and the ids of its runs, one per task
+
+Experiments in agent/experiments and suites in agent/experiments/suites (`shared`) are part of the repository: they show up too, but only git changes them.
+"""
+import json
+import os
+import re
+import secrets
+import shutil
+import statistics
+import threading
+import time
+
+from k1_agent.lab.trials import BASELINES, ExperimentError, check, check_suite, likely_range, suite_experiments
+
+SHARED = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "experiments")
+ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+def _json(path: str) -> dict:
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def compare(experiment: dict, rows: list[dict]) -> list[dict]:
+    """One line per model: how often it worked, how long it took and what it cost. Trials that broke off (the plan's
+    limit, STOP) say nothing about the model: they only count as cost."""
+    lines = []
+    for model in experiment["models"]:
+        mine = [r for r in rows if r["model"] == model]
+        scored = [r for r in mine if not r.get("error")]
+        ok = sum(r["ok"] for r in scored)
+        low, high = likely_range(ok, len(scored))
+        line = {"model": model, "ok": ok, "trials": len(scored), "low": round(low, 3), "high": round(high, 3)}
+        if model not in BASELINES:
+            costs = [r["cost_usd"] for r in mine if r.get("cost_usd") is not None]
+            line.update(
+                seconds=statistics.median(r["wall_s"] for r in scored) if scored else None,
+                cost_usd=round(sum(costs), 4) if costs else None, unpriced=len(mine) - len(costs),
+                cost_per_success=round(sum(costs) / ok, 4) if ok and costs else None,
+                wrong_claims=sum(bool(r["claimed"]) != r["ok"] for r in scored),
+                problem=next((r["error"] for r in reversed(mine) if r.get("error")), "") if len(scored) <
+                experiment["trials"] else "")
+        lines.append(line)
+    return lines
+
+
+class Store:
+
+    def __init__(self, folder: str, shared: str = SHARED):
+        self.folder, self.shared = folder, shared
+        self._lock = threading.Lock()
+        for kind in ("experiments", "runs", "suites", "suite-runs"):
+            os.makedirs(os.path.join(folder, kind), exist_ok=True)
+
+    @staticmethod
+    def _id(key) -> str:
+        if not isinstance(key, str) or not ID.match(key):
+            raise ExperimentError("no such experiment, suite or run")
+        return key
+
+    @staticmethod
+    def _write(path: str, data: dict):
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1)
+        os.replace(path + ".tmp", path)
+
+    # ---- experiments and suites ----
+
+    def _shared(self, suite: bool) -> str:
+        return os.path.join(self.shared, "suites") if suite else self.shared
+
+    def _own(self, suite: bool, key: str = "") -> str:
+        return os.path.join(self.folder, "suites" if suite else "experiments", key and self._id(key) + ".json")
+
+    def experiments(self, suite: bool = False) -> list[dict]:
+        found, clean = {}, check_suite if suite else check
+        for folder, shared in ((self._shared(suite), True), (self._own(suite), False)):
+            for name in os.listdir(folder) if os.path.isdir(folder) else []:
+                if name.endswith(".json") and ID.match(name[:-5]):
+                    try:
+                        found[name[:-5]] = {**clean(_json(os.path.join(folder, name))), "id": name[:-5], "shared": shared}
+                    except (ValueError, OSError):       # a damaged file doesn't hide the others
+                        continue
+        return sorted(found.values(), key=lambda e: (not e["shared"], e["name"].lower()))
+
+    def suites(self) -> list[dict]:
+        return self.experiments(suite=True)
+
+    def save(self, spec: dict, key: str | None = None, suite: bool = False) -> str:
+        spec = check_suite(spec) if suite else check(spec)
+        if key is None or os.path.exists(os.path.join(self._shared(suite), self._id(key) + ".json")):    # a copy of a shared one
+            slug = re.sub(r"[^a-z0-9]+", "-", spec["name"].lower()).strip("-")[:40] or "experiment"
+            key = f"{slug}-{secrets.token_hex(3)}"
+        self._write(self._own(suite, key), spec)
+        return key
+
+    def delete(self, key: str, suite: bool = False):
+        try:
+            os.remove(self._own(suite, self._id(key)))
+        except FileNotFoundError:
+            pass
+
+    # ---- runs ----
+
+    def run_dir(self, key: str) -> str:
+        path = os.path.join(self.folder, "runs", self._id(key))
+        if not os.path.isfile(os.path.join(path, "run.json")):
+            raise ExperimentError("no such run")
+        return path
+
+    def new_run(self, spec: dict, versions: dict, **about) -> str:
+        key = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+        os.makedirs(os.path.join(self.folder, "runs", key, "trials"))
+        self._write(os.path.join(self.folder, "runs", key, "run.json"),
+                    {"experiment": check(spec), "started": time.strftime("%Y-%m-%d %H:%M"), "note": "", "versions": versions, **about})
+        return key
+
+    def update_run(self, key: str, **changes):
+        path = os.path.join(self.run_dir(key), "run.json")
+        with self._lock:
+            self._write(path, {**_json(path), **changes})
+
+    def add_row(self, key: str, row: dict):
+        with self._lock, open(os.path.join(self.run_dir(key), "rows.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+
+    def rows(self, key: str) -> list[dict]:
+        rows = []
+        try:
+            with open(os.path.join(self.run_dir(key), "rows.jsonl"), encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        rows.append(json.loads(line))
+                    except ValueError:                  # cut off when the computer went down
+                        continue
+        except FileNotFoundError:
+            pass
+        return rows
+
+    def run(self, key: str) -> dict:
+        about, rows = _json(os.path.join(self.run_dir(key), "run.json")), self.rows(key)
+        spec, lines = about["experiment"], compare(about["experiment"], rows)
+        done = sum(line["trials"] for line in lines)
+        return {**about, "id": key, "rows": rows, "models": lines, "done": done,
+                "total": spec["trials"] * len(spec["models"])}
+
+    def runs(self) -> list[dict]:
+        """Newest first, without their rows, and without those that belong to a suite."""
+        found = []
+        for key in sorted(os.listdir(os.path.join(self.folder, "runs")), reverse=True):
+            try:
+                run = self.run(key)
+                if run.get("suite"):
+                    continue
+                found.append({k: run[k] for k in ("id", "started", "note", "done", "total", "models")} |
+                             {"name": run["experiment"]["name"]})
+            except (ValueError, OSError, KeyError):
+                continue
+        return found
+
+    def delete_run(self, key: str):
+        shutil.rmtree(self.run_dir(key))
+
+    # ---- runs of a suite ----
+
+    def _suite_run(self, key: str) -> str:
+        path = os.path.join(self.folder, "suite-runs", self._id(key) + ".json")
+        if not os.path.isfile(path):
+            raise ExperimentError("no such run of a suite")
+        return path
+
+    def new_suite_run(self, suite: dict, versions: dict) -> str:
+        suite = check_suite(suite)
+        key = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+        runs = [self.new_run(spec, versions, suite=key) for spec in suite_experiments(suite)]
+        self._write(os.path.join(self.folder, "suite-runs", key + ".json"),
+                    {"suite": suite, "started": time.strftime("%Y-%m-%d %H:%M"), "note": "", "runs": runs})
+        return key
+
+    def update_suite_run(self, key: str, **changes):
+        path = self._suite_run(key)
+        with self._lock:
+            self._write(path, {**_json(path), **changes})
+
+    def suite_run(self, key: str) -> dict:
+        """`tasks` holds each task's comparison, `models` the one over all tasks together."""
+        about = _json(self._suite_run(key))
+        suite, runs = about["suite"], [self.run(r) for r in about["runs"]]
+        everything = {"models": suite["models"], "trials": suite["trials"] * len(runs)}
+        return {**about, "id": key, "models": compare(everything, [row for r in runs for row in r["rows"]]),
+                "tasks": [{"run": r["id"], "name": t["name"], "level": t["level"], "models": r["models"]}
+                          for t, r in zip(suite["tasks"], runs)],
+                "done": sum(r["done"] for r in runs), "total": sum(r["total"] for r in runs)}
+
+    def suite_runs(self) -> list[dict]:
+        found = []
+        for name in sorted(os.listdir(os.path.join(self.folder, "suite-runs")), reverse=True):
+            try:
+                run = self.suite_run(name.removesuffix(".json"))
+                found.append({k: run[k] for k in ("id", "started", "note", "done", "total")} | {"name": run["suite"]["name"]})
+            except (ValueError, OSError, KeyError):
+                continue
+        return found
+
+    def delete_suite_run(self, key: str):
+        path = self._suite_run(key)
+        for run in _json(path)["runs"]:
+            try:
+                self.delete_run(run)
+            except ExperimentError:                 # already gone
+                pass
+        os.remove(path)
+
+    # ---- what an AI did in a trial ----
+
+    def trial_dir(self, key: str, model: str, trial: int) -> str:
+        if not isinstance(trial, int) or not isinstance(model, str):
+            raise ExperimentError("no such trial")
+        name = f"{trial + 1:03d}-{re.sub(r'[^a-z0-9]+', '-', model.lower()).strip('-')[:60]}"
+        return os.path.join(self.run_dir(key), "trials", name)
+
+    def steps(self, key: str, model: str, trial: int) -> list[dict]:
+        """The trial's story from its traces (the runner's own, and for a coding agent its MCP server's), in order:
+        {text} the AI's words, {tool, args, result, frame} a tool call with the picture that came back."""
+        folder, entries = self.trial_dir(key, model, trial), []
+        for where, _, names in os.walk(folder):
+            if "trace.jsonl" in names:
+                with open(os.path.join(where, "trace.jsonl"), encoding="utf-8") as f:
+                    for line in f:
+                        try:
+                            entries.append((json.loads(line), os.path.relpath(where, folder)))
+                        except ValueError:
+                            continue
+        entries.sort(key=lambda e: e[0].get("t", 0))
+        recorded = {e["name"] for e, _ in entries if e.get("kind") == "call"}
+        steps, start = [], entries[0][0].get("t", 0) if entries else 0
+        for e, where in entries:
+            step, kind = {"t": round(e.get("t", 0) - start, 1)}, e.get("kind")
+            if kind == "llm" and (e.get("text") or "").strip():
+                step["text"] = e["text"].strip()[:4000]
+            elif kind == "call":
+                result = {k: v for k, v in (e.get("result") or {}).items() if k != "image"}
+                step.update(tool=e["name"], args=e.get("args") or {}, result=json.dumps(result, default=str)[:600],
+                            ok=result.get("ok", True) is not False)
+                if e.get("frame"):
+                    step["frame"] = f"{where}/{e['frame']}".replace("\\", "/").removeprefix("./")
+            elif kind == "tool_call" and e.get("name") not in recorded:     # done, note...: no arm, no record of it
+                step.update(tool=e["name"], args=e.get("arguments") or {}, ok=True)
+            elif kind in ("tool_error", "codex_error"):
+                step.update(text=f"error: {e.get('message')}")
+            else:
+                continue
+            steps.append(step)
+        return steps
+
+    def frame(self, key: str, model: str, trial: int, name: str) -> str:
+        folder = os.path.realpath(self.trial_dir(key, model, trial))
+        path = os.path.realpath(os.path.join(folder, name))
+        if not path.startswith(folder + os.sep) or not path.endswith(".jpg") or not os.path.isfile(path):
+            raise ExperimentError("no such picture")
+        return path

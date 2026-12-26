@@ -18,7 +18,8 @@ ros2/k1_description: URDF → /tf      ros2/k1_examples: ROS clients      cloudf
 | [`ros2/k1_description`](ros2/k1_description/README.md) | URDF and meshes, for `/tf` and RViz |
 | [`ros2/k1_web`](ros2/k1_web/README.md) | Browser control with the live camera, the safety layer, `FollowJointTrajectory` / `GripperCommand`, the bringup launch file |
 | [`ros2/k1_examples`](ros2/k1_examples/README.md) | `ros2 run k1_examples move/gripper/zero/demo`, and a client class |
-| [`agent`](agent/README.md) | The AI agent (`k1-agent`), its MCP server, and the model evaluation ([`agent/evals`](agent/evals/README.md)) |
+| [`agent`](agent/README.md) | The AI agent (`k1-agent`), its MCP server, the simulator (`k1-agent sim`), the Lab for comparing models (`k1-agent lab`), and the model evaluation ([`agent/evals`](agent/evals/README.md)) |
+| [`showcase`](showcase) | The public page: the simulator in the visitor's browser, without AI |
 
 Everything runs on the Linux PC the arm is plugged into (Ubuntu 24.04 + ROS 2 Jazzy, or 22.04 + Humble). Any other device only needs a browser. The agent and its evaluation also run on any computer, Windows included.
 
@@ -49,6 +50,8 @@ k1-agent run "turn the base left a little" --allow-motion
 | [docs/safety.md](docs/safety.md) | Every safety layer in one place: what stops the arm, and what each one covers |
 | [agent/README.md](agent/README.md) | Running the agent, from the terminal, the web page, Claude Code or Codex |
 | [agent/evals/README.md](agent/evals/README.md) | Comparing models and checking changes: probes, simulated tasks, bench incidents, the real arm |
+| [docs/skills.md](docs/skills.md) | Teaching the arm a new skill: what a skill looks like, and the steps from idea to approval |
+| [docs/benchmarking.md](docs/benchmarking.md) | Comparing models, agents and skills in the Lab by success rate and cost |
 | [docs/roadmap.md](docs/roadmap.md) | What comes next (the validation bench layer) |
 | Package READMEs | Reference: interfaces, parameters, launch arguments |
 

@@ -24,8 +24,9 @@ import shutil
 import subprocess
 import tempfile
 
-from k1_agent import evaluate as ev
-from k1_agent import taskgen, vision
+from k1_agent.evals import evaluate as ev
+from k1_agent import vision
+from k1_agent.evals import taskgen
 from k1_agent.claude_code import find_claude
 from k1_agent.primitives import Primitives
 from k1_agent.prompts import api_doc

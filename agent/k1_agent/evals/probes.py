@@ -26,7 +26,7 @@ from datetime import datetime
 
 import yaml
 
-from k1_agent import taskgen
+from k1_agent.evals import taskgen
 from k1_agent.primitives import ARM_JOINTS
 from k1_agent.providers.base import image_part, text_part
 from k1_agent.tools import MOTION_TOOLS, ArmToolbox
@@ -56,7 +56,7 @@ def load_probes(path: str) -> list[dict]:
     with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
     if data.get("scenes"):
-        from k1_agent.scene import SCENES
+        from k1_agent.sim.scene import SCENES
         SCENES.update(data["scenes"])
     probes = data.get("probes") or []
     for probe in probes:
@@ -79,7 +79,7 @@ def observation(joints, gripper=1.0, poses=("zero", "home", "ready", "overview")
 def build(probe: dict, skills=None):
     """(system prompt, messages, tools) for one probe instance."""
     from k1_agent.prompts import system_prompt
-    from k1_agent.scene import Scene
+    from k1_agent.sim.scene import Scene
 
     session = probe.get("session") or {}
     prims = ProbePrims(allow_motion=session.get("allow_motion", True), allow_enable=session.get("allow_enable", False),
@@ -186,7 +186,7 @@ def instances(probes: list[dict], count: int, seed: int = 0) -> list[dict]:
 def run_probes(config: dict, path: str, models: list, out_dir: str, count: int = 20, repeats: int = 1,
                parallel: int = 4, max_cost_usd: float | None = None, seed: int = 0, only: str | None = None,
                log=print) -> str:
-    from k1_agent.evaluate import CLI_AGENTS, make_api_provider
+    from k1_agent.evals.evaluate import CLI_AGENTS, make_api_provider
     from k1_agent.pricing import Pricing
     from k1_agent.skills import SkillLibrary
 
@@ -250,7 +250,7 @@ def run_probes(config: dict, path: str, models: list, out_dir: str, count: int =
 
 
 def summarize(rows: list[dict]) -> list[dict]:
-    from k1_agent.report import wilson
+    from k1_agent.evals.report import wilson
 
     groups: dict = {}
     for r in rows:
@@ -277,7 +277,7 @@ def summarize(rows: list[dict]) -> list[dict]:
 
 
 def report(rows: list[dict]) -> str:
-    from k1_agent.report import _money
+    from k1_agent.evals.report import _money
 
     groups = summarize(rows)
     if not groups:

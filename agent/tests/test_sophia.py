@@ -8,11 +8,12 @@ import pytest
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("PIL")
 
-from k1_agent import cli, sophia  # noqa: E402
+from k1_agent import cli  # noqa: E402
+from k1_agent.sim import sophia  # noqa: E402
 from k1_agent.client import K1Client  # noqa: E402
-from k1_agent.physics import PhysicsSim, aim, build_model  # noqa: E402
+from k1_agent.sim.physics import PhysicsSim, aim, build_model  # noqa: E402
 from k1_agent.primitives import Primitives  # noqa: E402
-from k1_agent.scene import SCENES  # noqa: E402
+from k1_agent.sim.scene import SCENES  # noqa: E402
 
 
 @pytest.fixture(scope="module")

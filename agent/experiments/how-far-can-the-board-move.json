@@ -1,0 +1,10 @@
+{
+ "version": 2,
+ "name": "No AI: how far can the board move?",
+ "scene": "sophia",
+ "target": "rst",
+ "trials": 40,
+ "seed": 1,
+ "vary": {"position_mm": 10, "angle_deg": 10},
+ "models": ["taught", "exact"]
+}

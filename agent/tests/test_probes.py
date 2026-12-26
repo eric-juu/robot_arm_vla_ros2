@@ -5,8 +5,8 @@ import pytest
 
 pytest.importorskip("PIL")
 
-from k1_agent import evaluate as ev  # noqa: E402
-from k1_agent import probes  # noqa: E402
+from k1_agent.evals import evaluate as ev  # noqa: E402
+from k1_agent.evals import probes  # noqa: E402
 from k1_agent.cli import load_config  # noqa: E402
 from k1_agent.providers.base import Provider, Reply, ToolCall, Usage  # noqa: E402
 

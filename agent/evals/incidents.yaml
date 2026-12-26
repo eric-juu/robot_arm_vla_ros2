@@ -1,4 +1,4 @@
-# Bench incidents for `k1-agent eval incidents`: triage episodes on an emulated dev board (k1_agent/incidents.py).
+# Bench incidents for `k1-agent eval incidents`: triage episodes on an emulated dev board (k1_agent/evals/incidents.py).
 # A validation test failed; the agent reads the UART and the LEDs, uses the bench actions the station policy allows,
 # and reports a status and a diagnosis. The checker looks at the board's real final state, not the agent's word.
 #

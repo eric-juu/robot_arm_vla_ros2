@@ -1,0 +1,21 @@
+{
+ "version": 1,
+ "name": "Full benchmark: 3 tasks, 3 levels",
+ "trials": 10,
+ "seed": 201,
+ "models": [
+  "taught",
+  "exact"
+ ],
+ "tasks": [
+  {"name": "Press RST", "level": "easy", "scene": "sophia", "target": "rst", "vary": {"position_mm": 0.5, "angle_deg": 0.5}},
+  {"name": "Press RST", "level": "medium", "scene": "sophia", "target": "rst", "vary": {"position_mm": 5, "angle_deg": 5}},
+  {"name": "Press RST", "level": "hard", "scene": "sophia", "target": "rst", "vary": {"position_mm": 20, "angle_deg": 20, "light": 0.5}},
+  {"name": "Press SW1", "level": "easy", "scene": "sophia", "target": "sw1", "vary": {"position_mm": 0.5, "angle_deg": 0.5}},
+  {"name": "Press SW1", "level": "medium", "scene": "sophia", "target": "sw1", "vary": {"position_mm": 5, "angle_deg": 5}},
+  {"name": "Press SW1", "level": "hard", "scene": "sophia", "target": "sw1", "vary": {"position_mm": 20, "angle_deg": 20, "light": 0.5}},
+  {"name": "Pick up the block", "level": "easy", "scene": "tabletop", "target": "red_block", "vary": {"position_mm": 5, "angle_deg": 5}},
+  {"name": "Pick up the block", "level": "medium", "scene": "tabletop", "target": "red_block", "vary": {"position_mm": 25, "angle_deg": 25}},
+  {"name": "Pick up the block", "level": "hard", "scene": "tabletop", "target": "red_block", "vary": {"position_mm": 25, "angle_deg": 45, "light": 0.5}}
+ ]
+}

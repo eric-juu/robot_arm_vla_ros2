@@ -1,8 +1,8 @@
 """
-The public demo: the physics simulator as a page without a server, for GitHub Pages (`k1-agent demo OUT`).
+The public showcase (showcase/): the physics simulator as a page without a server, for GitHub Pages (`k1-agent demo OUT`).
 
 MuJoCo's own browser build runs the very models this package builds (saved as .mjb), so there is one simulator. What
-Python does around them (commands, the board's buttons, an experiment's trials) is repeated in assets/demo/sim.js with
+Python does around them (commands, the board's buttons, an experiment's trials) is repeated in showcase/sim.js with
 the numbers exported here; tests/test_demo.py checks that both give the same trials the same outcome.
 """
 import base64
@@ -19,12 +19,13 @@ from importlib.metadata import files
 
 import mujoco
 
-from k1_agent import experiments as ex
-from k1_agent import physics as ph
-from k1_agent import scene as sc
-from k1_agent import sophia
+from k1_agent.lab import trials as ex
+from k1_agent.sim import physics as ph
+from k1_agent.sim import scene as sc
+from k1_agent.sim import sophia
+from k1_agent.sim.server import AGENT_DIR
 
-ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "demo")
+PAGE = os.path.join(os.path.dirname(AGENT_DIR), "showcase")
 # package -> (version, checksum from the npm registry, {file in it: where it goes})
 LIBRARIES = {
     "@mujoco/mujoco": ("4.2.0", "qNtsCHBSppTgkiOwdowduAUfDvF5witRrKwTle3HAT2NI1+tpjFdRc/VuWaZzplfSUDvZ1mmiPfj28xZk/Jy3A==",
@@ -92,8 +93,8 @@ def build(out: str):
                          f"{mujoco.__version__} (pip install mujoco=={version})")
     for folder in ("vendor", "models"):
         os.makedirs(os.path.join(out, folder), exist_ok=True)
-    for name in os.listdir(ASSETS):
-        shutil.copy(os.path.join(ASSETS, name), out)
+    for name in os.listdir(PAGE):
+        shutil.copy(os.path.join(PAGE, name), out)
     for package, (_, _, wanted) in LIBRARIES.items():
         with tarfile.open(fileobj=io.BytesIO(download(package))) as archive:
             for source, target in wanted.items():

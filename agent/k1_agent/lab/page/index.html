@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>K1 Lab</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/page/lab.css">
+</head>
+<body>
+  <header>
+    <h1>K1 Lab</h1>
+    <span class="muted">Experiments in the simulator. Nothing here moves a real arm.</span>
+    <span id="status" role="status"></span>
+    <button id="stop" class="danger" hidden>Stop</button>
+  </header>
+  <main>
+    <nav class="card" aria-label="Experiments and runs">
+      <div class="head"><h2>Experiments</h2><button id="new">New</button></div>
+      <ul id="experiments"></ul>
+      <div class="head"><h2>Benchmark suites</h2><button id="new-suite">New</button></div>
+      <ul id="suites"></ul>
+      <h2>Runs</h2>
+      <ul id="runs"></ul>
+      <button id="import" class="link">Import a file…</button>
+      <input id="file" type="file" accept=".json,application/json" hidden>
+    </nav>
+
+    <form id="form" class="card" hidden>
+      <label class="field">Name <input id="name" type="text" maxlength="80" required autocomplete="off"></label>
+
+      <fieldset>
+        <legend id="task-title">1. Task</legend>
+        <div id="suite-tasks">
+          <div class="scroll"><table id="tasks"></table></div>
+          <label class="field">Add one of your experiments as a task <select id="add-task"></select></label>
+        </div>
+        <div class="fields">
+          <label class="field" data-one>What the arm does <select id="task"></select></label>
+          <label class="field"><span id="trials-label">Trials for each model</span> <input id="trials" type="number" min="1" required></label>
+          <label class="field">Seed <input id="seed" type="number" min="0" max="1000000" required
+            title="The same seed gives the same trials, so runs can be compared"></label>
+        </div>
+        <label class="field" data-one>Instructions for the AI <textarea id="prompt" rows="3" maxlength="2000"></textarea></label>
+      </fieldset>
+
+      <fieldset data-one>
+        <legend>2. What changes from trial to trial</legend>
+        <p class="muted">Each trial picks a random value up to this far from the ideal. 0 means it never changes.</p>
+        <div id="vary" class="fields"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend id="models-title">3. Models</legend>
+        <p class="muted">Every model gets exactly the same trials.</p>
+        <div id="models"></div>
+        <div class="row"><input id="other" type="text" placeholder="another one, e.g. claude-code:sonnet" aria-label="Another model" autocomplete="off">
+          <button id="add" type="button">Add</button><button id="look" type="button">Check sign-ins again</button></div>
+        <div class="fields" id="ai-limits">
+          <label class="field">Spending limit (US$) <input id="max-cost" type="number" min="0.01" max="1000" step="any"
+            title="No new trial starts once the run has cost this much"></label>
+          <label class="field">AI trials at the same time <select id="at-once"><option>1</option><option>2</option><option>3</option></select></label>
+        </div>
+        <p class="muted" id="ai-note">With a subscription, trials use up your plan's limits instead of dollars. The limit then counts
+          what they would have cost through the API.</p>
+      </fieldset>
+
+      <p id="form-error" class="error" role="alert"></p>
+      <div class="row">
+        <button class="primary" id="run">Run</button>
+        <button id="save" type="button">Save</button>
+        <button id="export" type="button">Export</button>
+        <button id="delete" type="button">Delete</button>
+      </div>
+    </form>
+
+    <section id="result" class="card" hidden>
+      <h2 id="r-name"></h2>
+      <p id="r-about" class="muted"></p>
+      <p id="r-note" role="status"></p>
+      <div class="row" id="r-actions"></div>
+      <div id="live" class="live"></div>
+      <h3>Comparison</h3>
+      <div class="scroll"><table id="compare" class="compare"></table></div>
+      <h3>Every trial</h3>
+      <p class="muted" id="grid-help"></p>
+      <div class="scroll"><table id="grid"></table></div>
+      <div id="story" hidden></div>
+    </section>
+
+    <section id="suite-result" class="card" hidden>
+      <h2 id="s-name"></h2>
+      <p id="s-about" class="muted"></p>
+      <p id="s-note" role="status"></p>
+      <div class="row" id="s-actions"></div>
+      <div id="s-live" class="live"></div>
+      <h3>All tasks together</h3>
+      <div class="scroll"><table id="s-compare" class="compare"></table></div>
+      <h3>Task by task</h3>
+      <p class="muted">Trials that worked, and the cost per success. Click a task to see every trial.</p>
+      <div class="scroll"><table id="s-tasks" class="compare"></table></div>
+    </section>
+
+    <section id="empty" class="card"><h2>Compare models on the same task</h2>
+      <p>An experiment repeats one task many times while small things change: where the board is, the light, how strong
+        the motors are. Pick one on the left, or press New.</p>
+      <p>A benchmark suite runs several tasks with the same models and adds up the results.</p></section>
+  </main>
+  <div id="tip" role="tooltip" hidden></div>
+  <script src="/page/lab.js"></script>
+</body>
+</html>

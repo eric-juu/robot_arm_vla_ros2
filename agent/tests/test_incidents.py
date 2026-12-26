@@ -3,8 +3,8 @@ import os
 
 import pytest
 
-from k1_agent import evaluate as ev
-from k1_agent import incidents as inc
+from k1_agent.evals import evaluate as ev
+from k1_agent.evals import incidents as inc
 from k1_agent.cli import load_config
 from k1_agent.providers.base import Provider, Reply, ToolCall, Usage
 

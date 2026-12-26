@@ -1,0 +1,2 @@
+.scene-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; max-width: 1400px; margin: 0 auto; padding: 12px 16px 0; }
+.scene-bar select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }

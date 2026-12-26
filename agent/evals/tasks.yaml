@@ -7,13 +7,13 @@
 #   family, pair        family groups variants of one skill; pair links a sim task to its real-arm twin, for
 #                       `k1-agent eval correlate`
 #   params              sampled for every trial, the same instance for every model; any string can use {name} or
-#                       "=expression" (see k1_agent/taskgen.py)
+#                       "=expression" (see k1_agent/evals/taskgen.py)
 #   prompt              what the agent is told
 #   modes               the modes the task makes sense in (default [tools, code]); a run without --modes uses the
 #                       first one
 #   start               6 joint angles (rad) the arm is put in before each trial (sim: set directly, real arm: moved
 #                       there), default all zeros. start_gripper: 1.0 open .. 0.0 closed
-#   scene               sim: a k1_agent/scene.py spec (preset name, or {base: preset, objects: [...]}), default an empty
+#   scene               sim: a k1_agent/sim/scene.py spec (preset name, or {base: preset, objects: [...]}), default an empty
 #                       table. Presets: tabletop (red and blue blocks), bench (dev board, reset button, LEDs, display)
 #   profile             teach (default) | operate: the agent's tool set (operate: no free joint motion)
 #   policy              sim: k1_web's agent policy for the trial (allow_enable, free_motion, limits_min/max, max_velocity)

@@ -72,6 +72,15 @@ def system_rules() -> str:
     return operating_rules() + "\n" + CLI_NOTE
 
 
+def end_session(proc: subprocess.Popen):
+    """End a coding agent's process now. On Windows with everything it started: if the command is a .cmd launcher (an npm
+    install), ending only that would leave the agent itself running."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    if proc.poll() is None:
+        proc.terminate()
+
+
 class ClaudeCodeRunner:
     """Runs tasks through the Claude Code CLI. `mcp_args` are the `k1-agent mcp` safety flags;
     `command` is the CLI's name, or a full argument list to launch it with."""
@@ -116,14 +125,14 @@ class ClaudeCodeRunner:
         cmd = launcher + ["-p", prompt, "--output-format", "stream-json", "--verbose",
                "--mcp-config", self.mcp_config(), "--strict-mcp-config", "--tools", "",
                "--allowedTools", "mcp__k1", "--permission-mode", "dontAsk",
-               "--append-system-prompt", system_rules(), "--no-session-persistence"]
+               "--no-session-persistence"]
         if self.model:
             cmd += ["--model", self.model]
         if self.effort:
             cmd += ["--effort", self.effort]
         if self.max_budget_usd:
             cmd += ["--max-budget-usd", str(self.max_budget_usd)]
-        return cmd
+        return cmd + ["--append-system-prompt", system_rules()]     # last: a .cmd launcher drops all after a line break
 
     def environment(self) -> dict:
         env = dict(os.environ, K1_WEB_TOKEN=self.client.token)     # for the MCP server Claude Code starts
@@ -194,7 +203,7 @@ class ClaudeCodeRunner:
             while proc.poll() is None:
                 if self.client.stopped or time.monotonic() > deadline:
                     ended.append("stopped" if self.client.stopped else "timeout")
-                    proc.terminate()
+                    end_session(proc)
                     return
                 time.sleep(0.2)
 

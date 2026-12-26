@@ -1,4 +1,4 @@
-// The physics simulator in the browser: k1_agent/physics.World, sophia.SophiaLake and experiments.py, on MuJoCo's own
+// The physics simulator in the browser: k1_agent/sim/physics.World, sim/sophia.SophiaLake and lab/trials.py, on MuJoCo's own
 // WebAssembly build. No page code here, so that tests can run it in Node. Numbers come from demo.describe().
 
 export function mulberry32(seed) {
@@ -20,7 +20,7 @@ export function sample(spec, trial) {
     stylus: [u[6] * v("stylus_mm") / 1000, u[7] * v("stylus_mm") / 1000]};
 }
 
-// A clean copy of an experiment file, or an Error saying what is wrong (experiments.check, without the AI ones)
+// A clean copy of an experiment file, or an Error saying what is wrong (trials.check, without the AIs)
 export function checkSpec(spec, scenes) {
   const number = (value, low, high, what, whole) => {
     if (typeof value !== "number" || !(value >= low && value <= high) || (whole && !Number.isInteger(value))) {
@@ -29,19 +29,21 @@ export function checkSpec(spec, scenes) {
     return value;
   };
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new Error("an experiment is a JSON object");
-  if ((spec.version ?? 1) !== 1) throw new Error("it was made by a newer version");
+  if (![1, 2].includes(spec.version ?? 1)) throw new Error("it was made by a newer version");
   const about = Object.hasOwn(scenes, spec.scene) ? scenes[spec.scene] : null;
   if (!about) throw new Error("it has an unknown scene");
-  const target = spec.target ?? about.targets[0], who = spec.who ?? "taught";
+  const target = spec.target ?? about.targets[0];
+  // version 2 names several models; this page runs one, and none that needs an AI
+  const who = Array.isArray(spec.models) ? spec.models.find((m) => m === "taught" || m === "exact") ?? "ai" : spec.who ?? "taught";
   if (!about.targets.includes(target)) throw new Error("it has an unknown target");
-  if (who === "ai") throw new Error("AI experiments only run in the full simulator on your own computer");
+  if (who === "ai") throw new Error("AI experiments only run in the Lab, on your own computer");
   if (who !== "taught" && who !== "exact") throw new Error("'who' must be taught or exact");
   const vary = {};
   for (const [k, v] of Object.entries(spec.vary ?? {})) {
     if (!Object.hasOwn(about.vary, k)) throw new Error(`unknown setting ${k}`);
     if (number(v, 0, about.vary[k], k)) vary[k] = v;
   }
-  return {version: 1, name: String(spec.name || "experiment").slice(0, 80), scene: spec.scene, target, who,
+  return {version: 2, name: String(spec.name || "experiment").slice(0, 80), scene: spec.scene, target, who, models: [who],
     trials: number(spec.trials ?? 20, 1, about.max_trials, "trials", true), seed: number(spec.seed ?? 1, 0, 1000000, "seed", true), vary};
 }
 

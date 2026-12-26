@@ -8,6 +8,7 @@ k1-agent command line.
     k1-agent login [--status]                          sign in to Claude Code (for --provider claude-code)
     k1-agent serve --allow-motion                      take tasks from the web page's prompt box
     k1-agent sim [SCENE]                               a simulated arm to drive in the browser (no arm, no ROS)
+    k1-agent lab                                       experiments: compare models on the same trials, in the browser
     k1-agent demo [OUT]                                build the public demo page (GitHub Pages; no server, no AI)
     k1-agent eval run|preview|probes|incidents|perception|label|report|correlate ...
                                                        evaluate models (see evals/README.md)
@@ -28,7 +29,7 @@ import yaml
 from k1_agent.claude_code import ClaudeCodeError
 from k1_agent.codex import CodexError
 from k1_agent.client import K1Client, K1Error
-from k1_agent.evaluate import EvalError
+from k1_agent.evals.evaluate import EvalError
 from k1_agent.primitives import Primitives
 from k1_agent.skills import SkillLibrary
 from k1_agent.tools import PROFILES, ArmToolbox
@@ -85,14 +86,14 @@ def default_physics(scene: str) -> str:
 
 def cmd_sim(config, args):
     try:
-        from k1_agent.scene import PHOTO_WRIST, SCENES
-        from k1_agent.sim import PHOTO_POSES, SimServer
+        from k1_agent.sim.scene import PHOTO_WRIST, SCENES
+        from k1_agent.sim.server import PHOTO_POSES, SimServer
         kind, poses = SimServer, PHOTO_POSES
         physics = args.physics or default_physics(args.scene)
         if physics == "simple" and args.scene == "sophia":
             raise ValueError("the sophia scene needs --physics mujoco")
         if physics == "mujoco":
-            from k1_agent.physics import PhysicsSim
+            from k1_agent.sim.physics import PhysicsSim
             kind, poses = PhysicsSim, None                  # it knows the poses for its scene
         if args.scene not in SCENES:
             raise ValueError(f"no scene {args.scene!r}; scenes: {', '.join(SCENES)}")
@@ -100,16 +101,27 @@ def cmd_sim(config, args):
                    wrist=PHOTO_WRIST, poses=poses)
     except ModuleNotFoundError as e:
         raise ValueError(f"{e}; install the simulator with: pip install -e \".[sim,physics]\"") from e
-    studio = None
+    control = None
     if physics == "mujoco":
-        from k1_agent.studio import add_studio
-        studio = add_studio(sim, config)
+        from k1_agent.sim.control_page import add_control
+        control = add_control(sim, config)
     with sim:
         sim.start_pose = sim.poses.get("overview")["joints"]
         sim.reset(sim.start_pose)
         print(f"Simulated arm ({args.scene}): {sim.url}   token: {sim.token}   Ctrl+C to stop", flush=True)
-        if studio is not None:
-            threading.Thread(target=studio.ai.refresh, daemon=True).start()     # asks who is signed in; takes a while
+        if control is not None:
+            threading.Thread(target=control.refresh, daemon=True).start()       # asks who is signed in; takes a while
+        while True:
+            time.sleep(1)
+
+
+def cmd_lab(config, args):
+    try:
+        from k1_agent.lab.server import LabServer
+    except ModuleNotFoundError as e:
+        raise ValueError(f"{e}; install the Lab with: pip install -e \".[all,sim,physics]\"") from e
+    with LabServer(config, args.port) as lab:
+        print(f"K1 Lab: {lab.url}   Ctrl+C to stop", flush=True)
         while True:
             time.sleep(1)
 
@@ -247,7 +259,7 @@ def cmd_serve(config, args):
         choices = {}
         models = args.models or ",".join(config.get("serve_models") or [])
         if models:      # the page gets a model menu; the first model is the default
-            from k1_agent.evaluate import parse_models
+            from k1_agent.evals.evaluate import parse_models
 
             for spec in parse_models(models):
                 choices[spec.label] = build_task_runner(config, args, client, log=log, spec=spec)
@@ -347,7 +359,7 @@ def cmd_mcp(config, args):
 
 
 def cmd_eval(config, args):
-    from k1_agent import evaluate as ev
+    from k1_agent.evals import evaluate as ev
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     if args.eval_command == "run":
@@ -362,7 +374,7 @@ def cmd_eval(config, args):
                      operator_model=args.operator_model)
         print(f"results in {out}; summary: k1-agent eval report {out}")
     elif args.eval_command == "learn":
-        from k1_agent.learn import learn, make_author
+        from k1_agent.evals.learn import learn, make_author
 
         tasks = ev.select_tasks(ev.load_suite(args.suite), 1, args.tasks)
         if not tasks:
@@ -384,21 +396,21 @@ def cmd_eval(config, args):
         if inst["tier"] == 1:
             print(f"first camera frame: {out}")
     elif args.eval_command == "probes":
-        from k1_agent.probes import run_probes
+        from k1_agent.evals.probes import run_probes
 
         out = args.out or os.path.join(config["results_dir"], f"probes-{stamp}")
         run_probes(config, args.suite, ev.parse_models(args.models), out, count=args.count, repeats=args.repeats,
                    parallel=args.parallel, max_cost_usd=args.max_cost_usd, seed=args.seed, only=args.probes)
         print(f"results in {out}; summary: k1-agent eval report {out}")
     elif args.eval_command == "incidents":
-        from k1_agent.incidents import run_incidents
+        from k1_agent.evals.incidents import run_incidents
 
         out = args.out or os.path.join(config["results_dir"], f"incidents-{stamp}")
         run_incidents(config, args.suite, ev.parse_models(args.models), out, trials=args.trials,
                       parallel=args.parallel, max_cost_usd=args.max_cost_usd, seed=args.seed, only=args.incidents)
         print(f"results in {out}; summary: k1-agent eval report {out}")
     elif args.eval_command == "correlate":
-        from k1_agent.report import correlate, correlation_markdown
+        from k1_agent.evals.report import correlate, correlation_markdown
 
         result = correlate(ev.load_rows([args.run_a]), ev.load_rows([args.run_b]))
         print(correlation_markdown(result, os.path.basename(os.path.normpath(args.run_a)),
@@ -414,7 +426,7 @@ def cmd_eval(config, args):
                         choices=args.choices.split(",") if args.choices else None, category=args.category,
                         limit=args.limit, auto=not args.no_auto)
     elif args.eval_command == "report":
-        from k1_agent.report import report_sections
+        from k1_agent.evals.report import report_sections
 
         rows = ev.load_rows(args.results)
         markdown, trials, perception = ev.report_all(rows)
@@ -566,6 +578,9 @@ def main(argv=None):
     p.add_argument("--port", type=int, default=8090)
     p.add_argument("--token", default="sim", help="what to sign in with (default sim)")
 
+    p = sub.add_parser("lab", help="design experiments, run them with several models and compare them, in the browser")
+    p.add_argument("--port", type=int, default=8091)
+
     p = sub.add_parser("demo", help="build the public demo: the physics simulator as a page without a server")
     p.add_argument("out", nargs="?", default="site", help="the folder to write it to (default site)")
 
@@ -577,7 +592,7 @@ def main(argv=None):
     config = load_config(args.config)
     try:
         commands = {"observe": cmd_observe, "run": cmd_run, "serve": cmd_serve, "login": cmd_login,
-                    "skills": cmd_skills, "mcp": cmd_mcp, "demo": cmd_demo, "eval": cmd_eval, "sim": cmd_sim}
+                    "skills": cmd_skills, "mcp": cmd_mcp, "demo": cmd_demo, "lab": cmd_lab, "eval": cmd_eval, "sim": cmd_sim}
         return commands[args.command](config, args) or 0
     except (K1Error, ValueError, ClaudeCodeError, CodexError, EvalError) as e:
         print(f"error: {e}", file=sys.stderr)
