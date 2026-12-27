@@ -19,17 +19,18 @@ In the Lab (`k1-agent lab`), press **New** next to "Can it learn by itself?", pi
 
 ## The tasks
 
-Both take two steps in order, at two places that move from layout to layout.
+Each takes at least two steps in order, at places that move from layout to layout.
 
 | Task | What moves | Saved poses, blind | Perfect sight |
 |---|---|---|---|
 | **Press two buttons in order** (RST, then SW1) | The board, up to 5 mm and 5° | 0 of 60 | 60 of 60 |
 | **Stack two blocks** (red on blue) | Both blocks, up to 20 mm and 45° | 13 of 40 | 39 of 40 |
+| **Build a tower of three blocks** (green, blue, red from the bottom) | All blocks, up to 15 mm and 45° | 4 of 20 | 40 of 40 |
 
-So both can be done, but hardly by luck.
+So all can be done, but not often by luck. A small program that uses only the camera and ordinary moves also built 9 of 9 towers, in about 35 of the 120 moves allowed there (the other tasks allow 60).
 
 - **Buttons** count if exactly those two were pressed, once each, in order.
-- **The stack** counts if the red block stands on the blue one and the gripper has let go.
+- **The stack** counts if the red block stands on the blue one and the gripper has let go. **The tower** counts if all three stand in the right order.
 
 ## Reading the result
 

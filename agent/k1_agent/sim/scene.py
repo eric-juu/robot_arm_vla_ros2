@@ -89,6 +89,12 @@ SCENES = {
         {"name": "blue_block", "kind": "block", "xyz": [0.28, 0.08, 0.0], "size": [0.03, 0.03, 0.03],
          "color": "blue"},
     ],
+    # three blocks, far enough apart for the fingers and near enough to stack them (k1_agent.lab.trials.TOWER)
+    "tower": [
+        {"name": "red_block", "kind": "block", "xyz": [0.28, 0.0, 0.0], "size": [0.03, 0.03, 0.03], "color": "red"},
+        {"name": "blue_block", "kind": "block", "xyz": [0.25, 0.095, 0.0], "size": [0.03, 0.03, 0.03], "color": "blue"},
+        {"name": "green_block", "kind": "block", "xyz": [0.25, -0.095, 0.0], "size": [0.03, 0.03, 0.03], "color": "green"},
+    ],
     "bench": [
         {"name": "board", "kind": "board", "xyz": [0.27, -0.01, 0.0], "size": [0.10, 0.08, 0.006], "color": "pcb"},
         {"name": "reset", "kind": "button", "xyz": [0.29, -0.03, 0.006], "size": [0.012, 0.012, 0.006],

@@ -41,7 +41,9 @@ VERSION = 1
 TASKS = {"two-buttons": {"name": "Press two buttons in order", "scene": "sophia", "target": "rst+sw1",
                          "vary": {"position_mm": 5, "angle_deg": 5}},
          "stack": {"name": "Stack two blocks", "scene": "tabletop", "target": tr.STACK,
-                   "vary": {"position_mm": 20, "angle_deg": 45}}}
+                   "vary": {"position_mm": 20, "angle_deg": 45}},
+         "tower": {"name": "Build a tower of three blocks", "scene": "tower", "target": tr.TOWER,
+                   "vary": {"position_mm": 15, "angle_deg": 45}}}
 LIMITS = {"tries": (3, 1, 20), "practice_seed": (1, 0, 99), "learn_usd": (3.0, 0.1, 100), "learn_minutes": (30, 1, 240),
           "checks": (20, 0, 100)}
 LEAST_USD = 0.5                 # practice with less than this isn't worth starting
@@ -164,7 +166,7 @@ def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra
     worker.now = {"run": run, "task": "practice", "model": model, "trial": 0}
     config = {k: v for k, v in lab.config.items() if k != "config_path"}
     timeout = 60 * (spec["learn_minutes"] + GRACE_MINUTES)
-    config.update(runs_dir=folder, skills_dir=skills.root, practice=desk.access, max_turns=400,
+    config.update(runs_dir=folder, skills_dir=skills.root, practice=desk.access, max_turns=400, **tr.room(spec, config),
                   claude_code={**(config.get("claude_code") or {}), "max_budget_usd": budget, "timeout": timeout},
                   codex={**(config.get("codex") or {}), "timeout": timeout})
     path = os.path.join(folder, "config.yaml")
@@ -206,7 +208,7 @@ def program_try(lab, spec: dict, run: str, worker, model: str, code: str, trial:
     from k1_agent.sandbox import jsonable
     from k1_agent.tools import ArmToolbox, program_said
 
-    sim, client, config = worker.sim, worker.client, lab.config
+    sim, client, config = worker.sim, worker.client, {**lab.config, **tr.room(spec, lab.config)}
     worker.now = {"run": run, "task": "its program, without AI", "model": model, "trial": trial}
     try:
         sim.poses.forget_saved()

@@ -43,7 +43,7 @@ function names(model) {
   return [name + (effort ? ` (${effort})` : ""), TOOLS[provider] || provider];
 }
 const oneName = (model) => names(model)[0];
-const taskName = (scene, target) => scene === "sophia" ? `Press ${target.split("+").map((b) => b.toUpperCase().replace("_", " ")).join(", then ")} on the Sophia Lake` : target === "red_on_blue" ? "Stack the red block on the blue one" : "Pick up the red block";
+const taskName = (scene, target) => scene === "sophia" ? `Press ${target.split("+").map((b) => b.toUpperCase().replace("_", " ")).join(", then ")} on the Sophia Lake` : target === "red_on_blue" ? "Stack the red block on the blue one" : target === "red_on_blue_on_green" ? "Build a tower: green, blue, then red" : "Pick up the red block";
 
 // ---- state ----
 

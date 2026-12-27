@@ -30,6 +30,7 @@ SIZE = 0.030                            # the block's edges, m
 ABOVE, AT, RELEASE = 0.075, 0.022, 0.027
 FURTHER_BACK = (0.235, 0.0, 0.10)       # the grip point for a second look, if the gripper hides part of the block
 EMPTY = -0.031                          # fingers further closed than this (m, -0.034 is shut) hold nothing
+OPEN = -0.003                           # fingers further open than this hold nothing either
 SAME_PLACE = 8.0                        # pixels a held block may shift in the picture between two arm poses
 FIT = 3.0                               # pixels by which a block on the table may differ from its expected outline
 ON_SPOT = 0.012                         # how far from the intended spot a block may end up, m
@@ -37,9 +38,16 @@ REACH_X, REACH_Y = (0.255, 0.325), (-0.055, 0.055)      # where it is put down: 
 CLEAR = 0.078                           # this far from anything else on the table, so that the fingers have room
 GIVE_UP = 3                             # rounds in a row that didn't work before it asks for a person
 SETTLE = 0.6                            # s until the arm has really stopped
-STACK_VIEWS, VIEW_HEIGHT = (0.0, -0.035), 0.15     # grip points this far beyond a stack, to look at it from two places, m
+ASIDE, VIEW_HEIGHT, VIEW_FAR = 0.035, 0.15, 0.28      # a tower is looked at from above it and from this far to the side, m; no
+#                                         further out than VIEW_FAR, where the wrist can't tilt enough and the fingers get in the way
+GLIDE = 0.03                            # the longest way in or out in one move while a tower may stand there, m
+LOOK_FROM = ((0.28, 0.0, 0.15), (0.235, 0.0, 0.15), (0.24, 0.09, 0.15), (0.24, -0.09, 0.15))    # grip points to find the
+#                                         blocks of a tower from: the fingertips, 20 mm lower, must stay clear of its top
+RUN = 6                                 # samples in a row that make a colour count, 0.5 mm of height each
+LEVEL_FIT = 5.0                         # pixels, as FIT, to tell heights apart: a level too high or too low is off by 5 to 12
 AGREE = 0.004                           # how far apart the two views may place the same block, m
 NEAR, MOST_NUDGES, MOST_AIM_OFF = 0.003, 5, 0.15       # m from the goal that is good enough; tries; rad
+NEUTRAL = (-0.068, -0.091, 0.0, -1.267, 0.0)            # the other joints of "overview"
 USED = (0, 1, 2, 4)                     # the joints that place the gripper; wrist_roll stays 0, gripper_roll turns it
 MARGIN, PURE = 80, 1.6                  # pixels to look around a blob; how much stronger its colour is than the other two
 DIRECTIONS = np.array([[math.cos(a), math.sin(a)] for a in np.arange(24) * math.pi / 12])
@@ -47,6 +55,14 @@ DIRECTIONS = np.array([[math.cos(a), math.sin(a)] for a in np.arange(24) * math.
 
 def reach(start, point, roll: float = 0.0) -> list[float] | None:
     """The joints that hold the grip point at `point` (m, arm frame) with the gripper straight down, or None."""
+    for first in (start, [math.atan2(point[1], point[0]), *NEUTRAL]):       # from some poses the search gets stuck
+        joints = _solve(first, point, roll)
+        if joints:
+            return joints
+    return None
+
+
+def _solve(start, point, roll: float) -> list[float] | None:
     joints = [*start[:3], 0.0, start[4], roll]
 
     def error(q):
@@ -162,24 +178,61 @@ def judge_place(spot, look: dict) -> dict:
     return {"result": WORKED if off <= ON_SPOT else FAILED, "why": where}
 
 
-def judge_stack(first: dict, second: dict) -> dict:
-    """Does the red block stand on the blue one? Each argument is a view from another place: {"high", "low"}, the red
-    block read as standing one block up and as lying on the table. Two views of the same block only agree on where it is
-    if the height is right, and a block that is still held moves with the hand. Nothing but the blue block is on the
-    table for it to stand on."""
-    fits = {}
-    for name in ("high", "low"):
-        a, b = first[name], second[name]
-        if on_table(a) and on_table(b):
-            apart = math.dist((a["x"], a["y"]), (b["x"], b["y"]))
-            if apart <= AGREE:
-                fits[name] = apart
-    if len(fits) == 1:
-        return {"result": WORKED, "why": "both views show the red block standing one block above the table"} if "high" in fits else \
-            {"result": FAILED, "why": "both views show the red block lying on the table"}
-    if not (first["high"]["seen"] and second["high"]["seen"]):
-        return {"result": UNKNOWN, "why": "the camera doesn't see the red block clearly"}
-    return {"result": UNKNOWN, "why": "the red block is neither flat on the table nor standing on the blue one"}
+def colors_below(jpeg: bytes, joints, look: dict, base: float) -> list[str]:
+    """The colours of the blocks under one that stands at height `base`, from the top down: what the picture shows on the
+    way from that block's lower edge to the table, on the side that the camera sees, along three lines."""
+    from PIL import Image
+
+    img = np.asarray(Image.open(io.BytesIO(jpeg)).convert("RGB")).astype(float)
+    camera = sc.forward(joints, WRIST)["camera"]
+    side = np.array([camera.t[0] - look["x"], camera.t[1] - look["y"]])
+    side /= np.linalg.norm(side)
+    best: list[str] = []
+    for across in (0.0, -SIZE / 4, SIZE / 4):
+        foot = np.array([look["x"], look["y"]]) + side * SIZE / 2 + np.array([-side[1], side[0]]) * across
+        runs: list[list] = []
+        for height in np.arange(base + SIZE / 2, -0.02, -0.0005):
+            local = (np.array([*foot, height]) - np.array(camera.t)) @ np.array(camera.r)
+            u, v = (round(float(c / local[2] * WRIST.focal + middle)) for c, middle in zip(local[:2], (sc.WIDTH / 2, sc.HEIGHT / 2)))
+            if not (0 <= u < img.shape[1] and 0 <= v < img.shape[0]):
+                break
+            pixel = img[max(v - 1, 0):v + 2, max(u - 1, 0):u + 2].mean(axis=(0, 1))
+            strong = int(pixel.argmax())
+            pure = pixel[strong] > PURE * np.delete(pixel, strong).max() and pixel[strong] > 30
+            color = ("red", "green", "blue")[strong] if pure else ""
+            if runs and runs[-1][0] == color:
+                runs[-1][1] += 1
+            else:
+                runs.append([color, 1])
+        names = [color for color, length in runs if color and length >= RUN]
+        names = [c for i, c in enumerate(names) if i == 0 or c != names[i - 1]][1:]        # the first one is the block itself
+        best = max(best, names, key=len)
+    return best
+
+
+def judge_stack(views: list[dict], order: tuple) -> dict:
+    """Is the tower of blocks `order` (colours from the bottom up) there? Each view, from its own place, holds the top
+    block read as standing at every level: {0: on the table, 1: one block up...}, and "below": the colours under it. The
+    views only agree on where the block is if the level is right, and a block that is still held moves with the hand."""
+    top = order[-1]
+    if not all(view[0]["seen"] for view in views):
+        return {"result": UNKNOWN, "why": f"the camera doesn't see the {top} block clearly"}
+    best = [min(range(len(order)), key=lambda level: view[level]["off"]) for view in views]
+    level, (a, b) = best[0], (view[n] for view, n in zip(views, best))
+    if best[0] != best[1] or max(a["off"], b["off"]) > LEVEL_FIT or math.dist((a["x"], a["y"]), (b["x"], b["y"])) > AGREE:
+        return {"result": UNKNOWN, "why": f"the {top} block doesn't stand level at any height, or the hand still holds it"}
+    if level == 0:
+        return {"result": FAILED, "why": f"both views show the {top} block lying on the table"}
+    if level < len(order) - 1:
+        return {"result": FAILED, "why": f"both views show the {top} block only {level} block above the table"}
+    wanted, seen = [*reversed(order[:-1])], [view["below"] for view in views]
+    # from steeply above, a block can hide the next one: a view may miss a colour, but never swap two
+    wrong = [s for s in seen if s != [c for c in wanted if c in s]]
+    if wrong:
+        return {"result": FAILED, "why": f"the {top} block is at the right height, but on " + ", on ".join(max(wrong, key=len))}
+    if wanted in seen:
+        return {"result": WORKED, "why": f"both views show the {top} block at the right height, standing on " + ", on ".join(wanted)}
+    return {"result": UNKNOWN, "why": f"the {top} block is at the right height, but the camera doesn't see what it stands on"}
 
 
 class BlockPractice:
@@ -318,10 +371,14 @@ class BlockPractice:
 
 
 class StackCheck(BlockPractice):
-    """Looks at the red and the blue block for a job (k1_agent.lab.coordinator): are both there to work with, and does
-    the red one stand on the blue one? It only moves the arm above them and looks."""
+    """Looks at the blocks for a job (k1_agent.lab.coordinator): are they all there to work with, and do they stand on each
+    other in the right order? It only moves the arm above them and looks."""
 
     round = 0
+
+    def __init__(self, prims, order: tuple = ("blue", "red")):
+        super().__init__(prims, color=order[-1], others=order[:-1])
+        self.order = order                      # from the bottom up
 
     def _rise(self):
         """Straight up first, so that the arm doesn't sweep over what it may just have built."""
@@ -331,66 +388,95 @@ class StackCheck(BlockPractice):
         if up:
             self.prims.move_joints(up, timeout=6.0)
 
-    def _both(self) -> dict:
-        """The last picture's red block, read both ways."""
-        return {name: locate(self._image, self._joints, self.color, base) if self._image else {"seen": False}
-                for name, base in (("high", SIZE), ("low", 0.0))}
+    def _glide(self, point) -> dict:
+        """Move the grip point to a place at VIEW_HEIGHT, in short parts: on a long way in or out the joints, each at its own
+        pace, would let the fingers dip into a tower."""
+        x, y, _ = sc.forward(self._joints, WRIST)["link6"].point(WRIST.grasp_offset)
+        start, end = (math.hypot(x, y), math.atan2(y, x)), (math.hypot(*point[:2]), math.atan2(point[1], point[0]))
+        parts, moved = max(1, math.ceil(abs(end[0] - start[0]) / GLIDE)), {"ok": False}
+        for part in range(1, parts + 1):
+            far, turn = (a + (b - a) * part / parts for a, b in zip(start, end))
+            joints = reach(self._joints, (far * math.cos(turn), far * math.sin(turn), VIEW_HEIGHT))
+            if joints is None:
+                return {"ok": False}
+            moved = self.prims.move_joints(joints, timeout=6.0)
+            if not moved["ok"] and moved.get("error") != "not_reached":     # a little short is fine: the joints are measured
+                return moved
+        return {**moved, "ok": True}
+
+    def _levels(self, color: str) -> dict:
+        """The last picture's block of that colour, read as standing at every level a tower has."""
+        return {level: locate(self._image, self._joints, color, level * SIZE) if self._image else {"seen": False}
+                for level in range(len(self.order))}
 
     @staticmethod
-    def _better(view: dict) -> dict:
-        return min(view.values(), key=lambda look: look.get("off", math.inf))
+    def _better(levels: dict) -> dict:
+        """The level that fits best, with "level"."""
+        level = min(levels, key=lambda n: levels[n].get("off", math.inf))
+        return {**levels[level], "level": level}
+
+    def _find_all(self) -> dict[str, dict]:
+        """Every block at the level that fits it best, from above the middle and, until all are found, from the sides."""
+        found: dict[str, dict] = {}
+
+        def look_from(place):
+            self._glide(place)
+            self._see()
+            for color in self.order:
+                look = self._better(self._levels(color))
+                if look["seen"] and look.get("off", math.inf) < found.get(color, {"off": math.inf})["off"]:
+                    found[color] = look
+
+        self._rise()                            # never through a tower: not even "overview" is safely above one
+        for place in LOOK_FROM:
+            look_from(place)
+            if len(found) == len(self.order) and all(map(on_table, found.values())):
+                return found
+        for look in list(found.values()):       # only half in the picture so far
+            if not on_table(look):
+                look_from((look["x"], look["y"], VIEW_HEIGHT))
+        return found
 
     def look_at_stack(self) -> dict:
-        self._rise()
-        self.prims.go_pose("overview")
-        self._see()
-        rough = self._better(self._both())
+        rough = self._find_all().get(self.color)
         views = []
-        for beyond in (STACK_VIEWS[0], *STACK_VIEWS):           # the first one is only to get it into the middle of the picture
-            if "x" not in rough:
-                return {"result": UNKNOWN, "why": "the camera doesn't see the red block"}
-            far = math.hypot(rough["x"], rough["y"])
-            joints = reach(self._joints, (*(v * (far + beyond) / far for v in (rough["x"], rough["y"])), VIEW_HEIGHT))
-            moved = self.prims.move_joints(joints, timeout=6.0) if joints else {"ok": False}
-            if not moved["ok"] and moved.get("error") != "not_reached":     # a little short is fine: the joints are measured
-                return {"result": UNKNOWN, "why": "the arm can't get to where it would see the red block"}
+        for aside in (0.0, 0.0, ASIDE):         # the first one is only to get it into the middle of the picture
+            if rough is None or "x" not in rough:
+                return {"result": UNKNOWN, "why": f"the camera doesn't see the {self.color} block"}
+            far, turn = min(math.hypot(rough["x"], rough["y"]), VIEW_FAR), math.atan2(rough["y"], rough["x"])
+            turn -= math.copysign(aside / far, turn)            # towards the middle, where there is always room
+            if not self._glide((far * math.cos(turn), far * math.sin(turn)))["ok"]:
+                return {"result": UNKNOWN, "why": f"the arm can't get to where it would see the {self.color} block"}
             self._see()
-            views.append(self._both())
-            rough = self._better(views[0])
-        views = self.views = views[1:]
-        return judge_stack(*views)
+            view = self._levels(self.color)
+            best = self._better(view)
+            view["below"] = colors_below(self._image, self._joints, best, best["level"] * SIZE) if "x" in best and best["level"] else []
+            rough = rough if views else best
+            views.append(view)
+        self.views = views[1:]
+        return judge_stack(self.views, self.order)
 
     def tidy(self):
-        """If the gripper still holds something, put it down on a clear place."""
+        """If the gripper still holds something, put it down where there is the most room."""
         self._see()
-        if self._fingers is not None and self._fingers > EMPTY:
-            self.prims.go_pose("overview")
-            self._see()
-            x, y, yaw = self._spot()
-            turn = self._turn(x, y, yaw)
-            self._over(x, y, ABOVE, turn)
-            self._over(x, y, RELEASE, turn)
+        if self._fingers is not None and EMPTY < self._fingers < OPEN:
+            standing = [(look["x"], look["y"]) for look in self._find_all().values() if on_table(look)]
+            x, y = max(((x, y) for x in np.linspace(*REACH_X, 5) for y in np.linspace(-0.1, 0.1, 9)),
+                       key=lambda spot: min((math.dist(spot, other) for other in standing), default=-abs(spot[1])))
+            self._over(x, y, ABOVE, 0.0)
+            self._over(x, y, RELEASE, 0.0)
             self.prims.set_gripper(1.0)
-            self._over(x, y, ABOVE, turn)
-        self.prims.go_pose("overview")
+            self._over(x, y, ABOVE, 0.0)
+            self._rise()
 
     def missing(self) -> str:
-        """What keeps an AI from starting: a block that isn't there or that the arm can't reach. "" if all is well."""
-        self.prims.go_pose("overview")
-        seen: dict[str, dict] = {}
-        for _ in range(2):
-            self._see()
-            for color in (self.color, *self.others):
-                look = locate(self._image, self._joints, color) if self._image else {"seen": False}
-                if not on_table(seen.get(color, {"seen": False})):
-                    seen[color] = look
-            if all(on_table(look) for look in seen.values()):
-                break
-            joints = reach(self._joints, FURTHER_BACK)
-            if joints:
-                self.prims.move_joints(joints, timeout=6.0)
-        lost = [color for color, look in seen.items() if not on_table(look) or
-                reach(self._joints, (look["x"], look["y"], AT), self._turn(look["x"], look["y"], look["yaw"])) is None]
-        if not lost or self.look_at_stack()["result"] == WORKED:       # already stacked is fine too
-            return ""
-        return f"the camera doesn't find the {' and the '.join(lost)} block on the table within reach"
+        """What keeps an AI from starting: a block that isn't there or that the arm can't reach. "" if all is well. Blocks
+        that already stand on each other are fine, and may hide the ones below."""
+        found = {color: look for color, look in self._find_all().items() if on_table(look)}
+        hidden = max((look["level"] for look in found.values()), default=0)
+        lost = [color for color in self.order if color not in found]
+        far = [color for color, look in found.items() if
+               reach(self._joints, (look["x"], look["y"], AT), self._turn(look["x"], look["y"], look["yaw"])) is None]
+        if far or len(lost) > hidden:
+            return f"the camera doesn't find the {' and the '.join(far + lost)} block on the table within reach"
+        return ""

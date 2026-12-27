@@ -256,7 +256,7 @@ class World:
 
     def change(self, change: dict):
         """Make the world differ from the ideal one, for an experiment's trial. Everything not named is as built.
-        x, y (m) and yaw (rad): where the subject is; second: the same for the second block, [x, y, yaw]; light, motors, friction: factors on the brightness, the
+        x, y (m) and yaw (rad): where the subject is; second, third: the same for the other blocks, [x, y, yaw]; light, motors, friction: factors on the brightness, the
         motors' stiffness and their friction; lying: {block: [x, y, z, quaternion]}, where blocks were left, instead of the above; stylus: [y, z], how far its tip is off centre (m); faults: what is wrong
         with the board (sophia.FAULTS), from the next place()."""
         model = self.model
@@ -274,14 +274,14 @@ class World:
             start = model.jnt_qposadr[model.body(subject["name"]).jntadr[0]]
             model.qpos0[start:start + 2] = self.moved["xyz"][:2]
             model.qpos0[start + 3:start + 7] = [math.cos(self.moved["yaw"] / 2), 0, 0, math.sin(self.moved["yaw"] / 2)]
-        self.moved_second = None
-        blocks = [o for o in self.objects if o["kind"] == "block"]
-        if len(blocks) > 1:
-            x, y, yaw = change.get("second", (0.0, 0.0, 0.0))
-            second, start = blocks[1], model.jnt_qposadr[model.body(blocks[1]["name"]).jntadr[0]]
-            self.moved_second = {**second, "yaw": second.get("yaw", 0.0) + yaw, "xyz": [second["xyz"][0] + x, second["xyz"][1] + y, second["xyz"][2]]}
-            model.qpos0[start:start + 2] = self.moved_second["xyz"][:2]
-            model.qpos0[start + 3:start + 7] = [math.cos(self.moved_second["yaw"] / 2), 0, 0, math.sin(self.moved_second["yaw"] / 2)]
+        self.moved_blocks = {}                  # the other blocks, where they are now
+        for block, key in zip([o for o in self.objects if o["kind"] == "block"][1:], ("second", "third")):
+            x, y, yaw = change.get(key, (0.0, 0.0, 0.0))
+            start = model.jnt_qposadr[model.body(block["name"]).jntadr[0]]
+            now = {**block, "yaw": block.get("yaw", 0.0) + yaw, "xyz": [block["xyz"][0] + x, block["xyz"][1] + y, block["xyz"][2]]}
+            self.moved_blocks[block["name"]] = now
+            model.qpos0[start:start + 2] = now["xyz"][:2]
+            model.qpos0[start + 3:start + 7] = [math.cos(now["yaw"] / 2), 0, 0, math.sin(now["yaw"] / 2)]
         for name, pose in change.get("lying", {}).items():
             start = model.jnt_qposadr[model.body(name).jntadr[0]]
             model.qpos0[start:start + 7] = pose

@@ -486,6 +486,23 @@ def test_learning_from_first_tries_to_tries_again(lab):
     assert not result["finished"] and "spending limit" in result["note"] and result["cost_usd"] <= 0.7
 
 
+def test_building_a_tower():
+    spec = tr.check({**RST, "scene": "tower", "target": tr.TOWER, "trials": 3, "seed": 1, "vary": {"position_mm": 15, "angle_deg": 45}})
+    assert "green block at the bottom" in tr.check({**spec, "models": [GOOD]})["prompt"] and {"second", "third"} <= set(tr.sample(spec, 0))
+    assert [r["outcome"] for r in tr.run_practice(spec, "exact")] == ["ok"] * 3
+    usual = {"max_steps": 60, "program_timeout": 180}
+    assert tr.room(spec, usual)["max_steps"] == 120 and tr.room({"target": tr.STACK}, usual) == tr.room({"target": "rst+sw1"}, usual) == usual
+
+
+def test_a_tower_job_notices_a_missing_block(lab):
+    server, ask, wait, _ = lab
+    key = ask("api/do/run-job", {"job": {**JOB, "task": "tower", "model": GOOD, "fault": "blue_away"}})["id"]
+    wait(idle, 90)
+    job = ask(f"api/job/{key}")
+    assert (job["status"], job["cost_usd"]) == ("needs a person", 0) and "blue block" in job["note"], job
+    ask("api/do/delete-job", {"id": key})
+
+
 def test_job_specs_are_checked():
     spec = co.check({"task": "two-buttons", "model": GOOD})
     assert (spec["target"], spec["attempts"], spec["checks"], co.needed(20)) == ("rst+sw1", 2, 20, 18) and co.check(spec) == spec

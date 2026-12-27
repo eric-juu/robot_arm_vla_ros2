@@ -323,7 +323,7 @@ class Lab:
         worker.now = {"run": key, "task": spec["name"], "model": model, "trial": trial}
         # the trial's own settings, for this process and for the MCP server a coding agent starts
         config = {k: v for k, v in self.config.items() if k != "config_path"}
-        config.update(runs_dir=folder, skills_dir=os.path.join(self.store.run_dir(key), "skills"))
+        config.update(runs_dir=folder, skills_dir=os.path.join(self.store.run_dir(key), "skills"), **tr.room(spec, config))
         if spec.get("max_trial_usd"):
             config["claude_code"] = {**(config.get("claude_code") or {}), "max_budget_usd": spec["max_trial_usd"]}
         path = os.path.join(folder, "config.yaml")

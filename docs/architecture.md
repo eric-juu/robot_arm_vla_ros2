@@ -2,7 +2,7 @@
 
 **The goal:** a person gives a general instruction. The system carries it out, checks the result, and when it keeps failing it practises, writes a skill and tries again, without a person.
 
-**Today** the whole loop runs by itself for two tasks, in the simulator: pressing RST and then SW1 on the Sophia Lake, and stacking the red block on the blue one. For other tasks and the real arm, parts of it are still missing.
+**Today** the whole loop runs by itself for three tasks, in the simulator: pressing RST and then SW1 on the Sophia Lake, stacking the red block on the blue one, and building a tower of three blocks. For other tasks and the real arm, parts of it are still missing.
 
 ## The loop
 
@@ -35,13 +35,15 @@ An AI sometimes says "done" when it isn't, so each task has a second opinion tha
 
 | | Buttons | Blocks |
 |---|---|---|
-| **Confirms "done"** | The board's console reports exactly the right buttons, once each and in order | The wrist camera looks at the red block from two places. Only a block standing one block above the table has the right size in both and is in the same spot |
-| **Before starting** | The console is alive, and nothing restarts by itself | Both blocks are on the table and within reach |
+| **Confirms "done"** | The board's console reports exactly the right buttons, once each and in order | The wrist camera looks at the top block from two places. Its size and position only match in both if it stands at the right height. The colours under it have to be in the right order |
+| **Before starting** | The console is alive, and nothing restarts by itself | All blocks are there and within reach |
 | **After a failed try** | Starts over, with the board in the same place | Puts down what the gripper still holds, and goes on from where the blocks are |
 
 If the witness can't tell, it counts as not done. The code: `Console` and `Camera` in [`coordinator.py`](../agent/k1_agent/lab/coordinator.py), and `StackCheck` in [`blocks.py`](../agent/k1_agent/blocks.py).
 
-**How good is the camera check?** In the simulator, on 39 layouts, it confirmed all 16 real stacks and none of the 23 others. One known gap: a red block that balances more than 15 mm off centre does stand on the blue one, so the camera confirms it, while the Lab's rule calls that a miss. It also assumes that only the blue block is there to stand on.
+**How good is the camera check?** In the simulator, on 75 layouts with stacks and towers, it confirmed 23 of 24 correct ones (the other was "can't tell") and none of the 51 wrong ones, including towers in the wrong order. One known gap: a block that balances more than 15 mm off centre can still stand, so the camera may confirm what the Lab's rule calls a miss.
+
+The arm looks from high enough not to touch what it checks. An early version knocked the tower over.
 
 ## Running a job
 
@@ -64,10 +66,10 @@ To see how it handles a problem, break something under **More settings**.
 | Step | In the simulator | On the real bench |
 |---|---|---|
 | Do an instruction | Yes, any task | Yes |
-| Notice that something is wrong | Both tasks | Not yet: the real console can't be read, and the camera's place on the wrist isn't measured |
-| Confirm the result | Both tasks | Not yet, for the same reasons |
-| Start practice by itself | Both tasks | Jobs don't run on the real arm yet |
-| Practise and write a skill | Both tasks | Never: practice stays in the simulator |
+| Notice that something is wrong | All three | Not yet: the real console can't be read, and the camera's place on the wrist isn't measured |
+| Confirm the result | All three | Not yet, for the same reasons |
+| Start practice by itself | All three | Jobs don't run on the real arm yet |
+| Practise and write a skill | All three | Never: practice stays in the simulator |
 | Accept a skill | By rule, for the simulator | A person |
 
 What the coordinator can't tell: a missed press from a button or chip that is dead. It then practises once for nothing, and asks a person when the skill that passed its test still fails on the board.
@@ -91,9 +93,9 @@ Lab (simulator only): jobs, comparisons, learning runs, self-running tests â”€â”
 
 ## What is still missing
 
-1. **Practice for any task.** It needs a simulated scene and a way to tell whether the task was done. Both are made by hand for the two tasks above, and an instruction in plain words has neither. This is the hardest part.
+1. **Practice for any task.** It needs a simulated scene and a way to tell whether the task was done. Both are made by hand for the three tasks above, and an instruction in plain words has neither. This is the hardest part.
 2. **Jobs with several steps**, such as "press RST, read the display, then press SW1", with a skill for each step.
-3. **A witness for every new task.** The console and the camera check only cover these two.
+3. **A witness for every new task.** The console and the camera check only cover these three.
 4. **The real bench:** reading the real board's console, measuring where the camera sits on the wrist, and checking a simulator-made skill slowly on the real arm with a person at STOP.
 
 Whatever is automated, these stay: the safety limits, STOP, the spending limits, and practice only in the simulator.

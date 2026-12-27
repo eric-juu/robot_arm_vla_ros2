@@ -13,7 +13,7 @@ attempt ("ok" in its row) is only written down beside that. Practice and the ski
 happen in the simulator on a real bench too.
 
     done                the AI says so, and the witness confirms it: the board reported exactly the wanted buttons, once each
-                        and in order; or two views show the red block standing on the blue one
+                        and in order; or two views show the blocks standing on each other in the right order
     practise            `attempts` failures in a row, and nothing wrong with the setup
     accept a skill      its program does the task on ACCEPT of `checks` new layouts, without one false "done"
     ask a person        the setup looks broken; or an accepted skill keeps failing here though it passed its test;
@@ -38,7 +38,8 @@ from k1_agent.sim import sophia
 VERSION = 1
 AWAY = "blue_away"
 # task (of learning.TASKS) -> what an experiment can break in it, to see whether the coordinator notices
-TASKS = {"two-buttons": sophia.FAULTS, "stack": {AWAY: "the blue block lies out of reach"}}
+TASKS = {"two-buttons": sophia.FAULTS, "stack": {AWAY: "the blue block lies out of reach"},
+         "tower": {AWAY: "the blue block lies out of reach"}}
 ACCEPT = 0.9
 # name: (default, lowest, highest)
 LIMITS = {"attempts": (2, 1, 5), "rounds": (2, 1, 5), "checks": (20, 5, 100), "practice_seed": (11, 1, 90),
@@ -161,7 +162,8 @@ class Camera:
 
     def __init__(self, worker, wanted):
         self.worker = worker
-        self.look = blocks.StackCheck(Primitives(worker.client, allow_motion=True, max_steps=1_000_000))
+        self.look = blocks.StackCheck(Primitives(worker.client, allow_motion=True, max_steps=1_000_000),
+                                      tuple(name.split("_")[0] for name in wanted))
 
     def before(self) -> str:
         return self.look.missing()
@@ -182,7 +184,8 @@ class Job:
     def __init__(self, lab, key: str):
         self.lab, self.store, self.key = lab, lab.store, key
         self.spec = self.store.job(key)["spec"]
-        self.model, self.wanted = self.spec["model"], tr.buttons(self.spec["target"])
+        self.model, target = self.spec["model"], self.spec["target"]
+        self.wanted = tr.STACKS.get(target) or tr.buttons(target)
 
     def about(self) -> dict:
         return self.store.job(self.key)
@@ -261,7 +264,7 @@ class Job:
             worker = self.lab.workers[0]
             worker.now = {"run": run, "task": "looking at the bench first", "model": self.model, "trial": trial}
             worker.sim.reset(worker.sim.start_pose, change=change)
-            witness = (Camera if spec["target"] == tr.STACK else Console)(worker, self.wanted)
+            witness = (Camera if spec["target"] in tr.STACKS else Console)(worker, self.wanted)
             problem = witness.before()
             if self.lab._cancel.is_set():
                 return None

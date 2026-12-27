@@ -70,7 +70,7 @@ Costs are at API prices. With a subscription nothing is billed per trial, but ev
 
 Experiments in `agent/experiments/`, and suites in `agent/experiments/suites/`, are shared through git: to add one, press Export and put the file there. Your own experiments, and all runs with their pictures, are in `~/.k1_agent/experiments`. The file format is described at the top of `k1_agent/lab/trials.py`. `k1-agent eval` (next to it, in the terminal) has other tasks, in a simpler simulator and on the real arm.
 
-**Jobs** give the AI an instruction and leave it alone: it tries, practises if it keeps failing, writes and tests its own skill, and goes back to the task. For now two tasks, in the simulator: two buttons, and stacking two blocks. See [docs/architecture.md](../docs/architecture.md).
+**Jobs** give the AI an instruction and leave it alone: it tries, practises if it keeps failing, writes and tests its own skill, and goes back to the task. For now three tasks, in the simulator: two buttons, stacking two blocks, and a tower of three. See [docs/architecture.md](../docs/architecture.md).
 
 **Can it learn by itself?** gives a model a task without any skill, lets it practise and write one, and tests that with a fresh AI. See [docs/learning.md](../docs/learning.md).
 

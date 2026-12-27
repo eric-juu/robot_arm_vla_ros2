@@ -14,7 +14,7 @@ models        taught  the arm repeats poses taught with the board (or block) in 
               others  an AI, named as for `k1-agent eval`: it gets `prompt` and drives the arm itself, in real time
 vary          how far each thing may be from the ideal, in both directions, evenly spread: see VARY
 target        the button or block; "rst+sw1" is several buttons, each once and in that order;
-              "red_on_blue" is a stack of two blocks
+              "red_on_blue" is a stack of two blocks; "red_on_blue_on_green" (scene "tower") one of three
 max_trial_usd ends an AI trial that has cost this much (Claude Code only); no trial starts that could pass max_cost_usd
 max_cost_usd  no new AI trial starts once the run has cost this much
 at_once       AI trials that run side by side, each in its own simulator
@@ -39,7 +39,6 @@ from k1_agent.sim import sophia
 from k1_agent.sim.physics import APPROACH, COMMAND_PERIOD, COMMAND_STEPS, INWARD, PHYSICS_POSES, World, aim
 
 VERSION, SUITE_VERSION = 2, 1
-SCENES = {"sophia": list(sophia.BUTTONS), "tabletop": ["red_block"]}
 BASELINES = ("taught", "exact")
 MODEL = re.compile(r"^(claude-code|codex|anthropic|openai|gemini):[A-Za-z0-9][\w./@-]{0,99}$")
 # the largest value each may have
@@ -50,7 +49,11 @@ SPEED = 0.5                     # rad/s, as `k1-agent sim`
 GRIP_POINT = 0.100              # how far ahead of link6 the fingers hold a block, m (PHOTO_WRIST.grasp_offset)
 PICK = {"above": 0.075, "at": 0.017}    # heights of that point over the table, m
 STACK = "red_on_blue"           # a target of "tabletop": two blocks, and both lie somewhere else in every trial
-ON_TOP = {"xy": 0.015, "z": (0.040, 0.050)}     # where the red block's centre must end up over the blue one's, and how high
+TOWER = "red_on_blue_on_green"  # the target of "tower": three blocks, which all lie somewhere else in every trial
+STACKS = {STACK: ("blue_block", "red_block"), TOWER: ("green_block", "blue_block", "red_block")}        # from the bottom up
+SCENES = {"sophia": list(sophia.BUTTONS), "tabletop": ["red_block"], "tower": [TOWER]}
+BLOCK = 0.030                   # a block's edges, m
+ON_TOP = {"xy": 0.015, "z": 0.005}      # how far a block's centre may be from its place on the one below, sideways and in height
 LIFTED = 0.035                  # a block's centre this high is off the table
 PROMPTS = {"sophia": "Press the button {target} on the dev board once, using the stylus in the gripper. "
                      "Don't press any other button.",
@@ -59,6 +62,8 @@ PROMPTS = {"sophia": "Press the button {target} on the dev board once, using the
                        "poses were saved.",
            "stack": "Put the red block on top of the blue block, let go of it and move the gripper away, so that the red "
                     "block stays there.",
+           "tower": "Build a tower of the three blocks: the green block at the bottom, the blue block on top of it, and the red "
+                    "block on top of the blue one. Let go of it and move the gripper away, so that the tower stays there.",
            "tabletop": "Pick up the red block and hold it above the table."}
 
 
@@ -190,9 +195,9 @@ def sample(spec: dict, trial: int) -> dict:
     u = [2 * draw() - 1 for _ in range(8)]      # always all eight, so that changing one setting leaves the others
     v = {k: spec["vary"].get(k, 0.0) for k in VARY}
     second = {}
-    if spec.get("target") == STACK:
+    for key in ("second", "third")[:len(STACKS.get(spec.get("target"), (None,))) - 1]:
         w = [2 * draw() - 1 for _ in range(3)]
-        second = {"second": [w[0] * v["position_mm"] / 1000, w[1] * v["position_mm"] / 1000, math.radians(w[2] * v["angle_deg"])]}
+        second[key] = [w[0] * v["position_mm"] / 1000, w[1] * v["position_mm"] / 1000, math.radians(w[2] * v["angle_deg"])]
     return {**second, "x": u[0] * v["position_mm"] / 1000, "y": u[1] * v["position_mm"] / 1000,
             "yaw": math.radians(u[2] * v["angle_deg"]), "light": 1 + u[3] * v["light"],
             "motors": 1 + u[4] * v["motors"], "friction": 1 + u[5] * v["friction"],
@@ -244,16 +249,28 @@ def make_script(world: World, spec: dict, who: str) -> Script:
             x, y, _ = place["xyz"]
             turn = (place.get("yaw", 0.0) - math.atan2(y, x) + math.pi / 4) % (math.pi / 2) - math.pi / 4
             return [aim(world.model, [x, y, h], GRIP_POINT, roll=-turn) for h in heights]
-        if spec["target"] == STACK:
-            above, at = over(place, 0.090, 0.022)
-            blue = world.moved_second if who == "exact" else next(o for o in world.objects if o["name"] == "blue_block")
-            high, on = over(blue, 0.090, 0.056)
-            moves = [(above, 1.0, 8), (at, 1.0, 8), (at, 0.0, 20), (above, 0.0, 10), (high, 0.0, 14), (on, 0.0, 14), (on, 1.0, 14),
-                     (high, 1.0, 14)]
+        if spec["target"] in STACKS:
+            where = {o["name"]: o for o in world.objects if o["kind"] == "block"}
+            if who == "exact":
+                where = {**where, place["name"]: place, **world.moved_blocks}
+            bottom, *others = STACKS[spec["target"]]
+            moves = []
+            for level, name in enumerate(others):
+                above, at = over(where[name], 0.090 + level * BLOCK, 0.022)
+                high, on = over(where[bottom], 0.090 + level * BLOCK, 0.056 + level * BLOCK)
+                moves += [(above, 1.0, 8), (at, 1.0, 8), (at, 0.0, 20), (above, 0.0, 10), (high, 0.0, 14), (on, 0.0, 14), (on, 1.0, 14),
+                          (high, 1.0, 14)]
         else:
             above, at = over(place, PICK["above"], PICK["at"])
             moves = [(above, 1.0, 8), (at, 1.0, 8), (at, 0.0, 20), (above, 0.0, 14)]
     return Script(PHYSICS_POSES["overview"]["joints"], moves)
+
+
+def room(spec: dict, config: dict) -> dict:
+    """The moves and the time a program may take. The usual ones are enough for one block onto another; a tower gets them
+    for every block that has to be moved, or the limit would decide instead of the skill."""
+    times = max(1, len(STACKS.get(spec["target"], ())) - 1)
+    return {name: config[name] * times for name in ("max_steps", "program_timeout")}
 
 
 def judge(world: World, spec: dict) -> dict:
@@ -275,10 +292,22 @@ def judge(world: World, spec: dict) -> dict:
         off = math.hypot(red[0] - blue[0], red[1] - blue[1])
         if world.touches_gripper("red_block"):
             outcome = "still in the gripper" if red[2] > LIFTED else "on the table"
-        elif off <= ON_TOP["xy"] and ON_TOP["z"][0] <= red[2] <= ON_TOP["z"][1]:
+        elif off <= ON_TOP["xy"] and abs(red[2] - 1.5 * BLOCK) <= ON_TOP["z"]:
             outcome = "ok"
         else:
             outcome = "on the table"
+        return {"ok": outcome == "ok", "outcome": outcome}
+    if spec["target"] == TOWER:
+        names = STACKS[TOWER]
+        places, right = [world.data.body(name).xpos for name in names], 0
+        for level, (x, y, z) in enumerate(places):
+            below = places[max(level - 1, 0)]
+            if math.hypot(x - below[0], y - below[1]) > ON_TOP["xy"] or abs(z - (level + 0.5) * BLOCK) > ON_TOP["z"]:
+                break
+            right += 1
+        held = [name.split("_")[0] for name in names if world.touches_gripper(name)]
+        outcome = f"{held[0]} still in the gripper" if held else "ok" if right == len(names) else \
+            "only blue on green" if right == 2 else "no tower"
         return {"ok": outcome == "ok", "outcome": outcome}
     height = float(world.data.body(spec["target"]).xpos[2])
     return {"ok": height > LIFTED, "outcome": "ok" if height > LIFTED else "not lifted"}

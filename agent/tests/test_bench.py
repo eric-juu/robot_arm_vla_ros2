@@ -204,6 +204,19 @@ def test_only_a_real_stack_is_taken_for_one():
             assert look.look_at_stack()["result"] == expected and look.missing() == ""
 
 
+def test_a_tower_counts_only_in_the_right_order():
+    joints, spec = PHYSICS_POSES["overview"]["joints"], {"target": tr.TOWER, "scene": "tower"}
+    with PhysicsSim(scene="tower") as sim, K1Client(sim.url, sim.token) as client:
+        for order, expected in ((("green", "blue", "red"), b.WORKED), (("blue", "green", "red"), b.FAILED)):
+            lying = {f"{color}_block": [0.26, -0.05, 0.0151 + 0.0302 * level, 1, 0, 0, 0] for level, color in enumerate(order)}
+            sim.reset(joints, change={"lying": lying})
+            client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=client.state_seq)
+            look = bl.StackCheck(Primitives(client, allow_motion=True, max_steps=1000), ("green", "blue", "red"))
+            found = look.look_at_stack()
+            assert found["result"] == expected and look.missing() == "", found
+            assert tr.judge(sim.world, spec)["ok"] == (expected == b.WORKED)
+
+
 def test_a_pick_needs_both_witnesses():
     table = {"seen": True, "pixel": [300, 100], "off": 0.4, "x": 0.3, "y": 0.0}
     held, gone = {"seen": True, "pixel": [285, 280], "off": 30.0}, {"seen": False}
