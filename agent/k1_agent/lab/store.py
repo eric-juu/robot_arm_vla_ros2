@@ -7,6 +7,7 @@ Experiments and runs on disk, in one folder (`experiments_dir`, ~/.k1_agent/expe
     runs/<id>/trials/<name>/    what the AI did in one trial: its trace and the pictures it saw
     suites/<id>.json            benchmark suites made in the Lab
     suite-runs/<id>.json        a run of a suite: the suite, and the ids of its runs, one per task
+    learning/<id>.json          a learning run (lab.learning): its spec, and the ids of its runs
     bench/<id>/report.json      a self-running test (k1_agent.bench, k1_agent.blocks), and a picture of each step that didn't work
 
 Experiments in agent/experiments and suites in agent/experiments/suites (`shared`) are part of the repository: they show up too, but only git changes them.
@@ -48,6 +49,9 @@ def compare(experiment: dict, rows: list[dict]) -> list[dict]:
                 cost_usd=round(sum(costs), 4) if costs else None, unpriced=len(mine) - len(costs),
                 cost_per_success=round(sum(costs) / ok, 4) if ok and costs else None,
                 wrong_claims=sum(bool(r["claimed"]) != r["ok"] for r in scored),
+                false_successes=sum(bool(r["claimed"]) and not r["ok"] for r in scored),
+                program_runs=sum(bool(r.get("program_said")) for r in scored),
+                program_false_successes=sum(r.get("program_said") == "done" and not r["ok"] for r in scored),
                 problem=next((r["error"] for r in reversed(mine) if r.get("error")), "") if len(scored) <
                 experiment["trials"] else "")
         lines.append(line)
@@ -59,7 +63,7 @@ class Store:
     def __init__(self, folder: str, shared: str = SHARED):
         self.folder, self.shared = folder, shared
         self._lock = threading.Lock()
-        for kind in ("experiments", "runs", "suites", "suite-runs", "bench"):
+        for kind in ("experiments", "runs", "suites", "suite-runs", "bench", "learning"):
             os.makedirs(os.path.join(folder, kind), exist_ok=True)
 
     @staticmethod
@@ -155,12 +159,12 @@ class Store:
                 "total": spec["trials"] * len(spec["models"])}
 
     def runs(self) -> list[dict]:
-        """Newest first, without their rows, and without those that belong to a suite."""
+        """Newest first, without their rows, and without those that belong to a suite or a learning run."""
         found = []
         for key in sorted(os.listdir(os.path.join(self.folder, "runs")), reverse=True):
             try:
                 run = self.run(key)
-                if run.get("suite"):
+                if run.get("suite") or run.get("learning"):
                     continue
                 found.append({k: run[k] for k in ("id", "started", "note", "done", "total", "models")} |
                              {"name": run["experiment"]["name"]})
@@ -221,6 +225,89 @@ class Store:
                 pass
         os.remove(path)
 
+    # ---- learning runs ----
+
+    def new_learning(self, spec: dict, versions: dict) -> str:
+        from k1_agent.lab.learning import check as check_learning, tries_of
+
+        spec = check_learning(spec)
+        key = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+        first, practice = (self.new_run(tries_of(spec, name, spec["models"], spec["max_cost_usd"]), versions, learning=key)
+                           for name in ("first tries", "practice"))
+        self.update_run(practice, experiment={**self.run(practice)["experiment"], "trials": 1, "seed": spec["practice_seed"]})
+        for run in (first, practice):
+            os.makedirs(os.path.join(self.run_dir(run), "skills"))          # empty: nobody helps
+        self._write(os.path.join(self.folder, "learning", key + ".json"),
+                    {"spec": spec, "started": time.strftime("%Y-%m-%d %H:%M"), "note": "", "finished": False, "versions": versions,
+                     "first": first, "practice": practice, "again": {}})
+        return key
+
+    def _learning(self, key: str) -> str:
+        path = os.path.join(self.folder, "learning", self._id(key) + ".json")
+        if not os.path.isfile(path):
+            raise ExperimentError("no such learning run")
+        return path
+
+    def learning(self, key: str) -> dict:
+        return {**_json(self._learning(key)), "id": key}
+
+    def update_learning(self, key: str, **changes):
+        path = self._learning(key)
+        with self._lock:
+            self._write(path, {**_json(path), **changes})
+
+    def learning_result(self, key: str) -> dict:
+        """The learning run with a line per model: its first tries, its practice, its tries again and the skills it wrote."""
+        about = self.learning(key)
+        first = {line["model"]: line for line in self.run(about["first"])["models"]}
+        sessions = {r["model"]: r for r in self.rows(about["practice"])}
+        lines = []
+        for model in about["spec"]["models"]:
+            session, run = sessions.get(model), about["again"].get(model)
+            skills = []
+            for name in (session or {}).get("skills", []):
+                skill = {"name": name}
+                for part, ext in (("note", ".md"), ("program", ".py")):
+                    path = os.path.join(self.trial_dir(about["practice"], model, 0), "skills", "pending", name + ext)
+                    if os.path.isfile(path):
+                        with open(path, encoding="utf-8") as f:
+                            skill[part] = f.read()
+                skills.append(skill)
+            again = self.run(run)["models"][0] if run else None
+            lines.append({"model": model, "first": first[model], "practice": session and {k: v for k, v in session.items() if k != "skills"},
+                          "again": again, "again_run": run, "skills": skills, "alone": self._alone(about, model)})
+        spent = sum(sum(r.get("cost_usd") or 0 for r in self.rows(run)) for run in (about["first"], about["practice"], *about["again"].values()))
+        return {**about, "models": lines, "cost_usd": round(spent, 4)}
+
+    @staticmethod
+    def _alone(about: dict, model: str) -> dict | None:
+        """How the program that a model wrote did by itself, without an AI."""
+        found = about.get("alone", {}).get(model)
+        rows = found and found["rows"]
+        return {"program": found["program"], "ok": sum(r["ok"] for r in rows), "trials": len(rows),
+                "false_successes": sum(r["said"] == "done" and not r["ok"] for r in rows),
+                "false_alarms": sum(r["said"] == "not done" and r["ok"] for r in rows),
+                "unsure": sum(r["said"] in ("not sure", "no verdict") for r in rows)} if rows else None
+
+    def learnings(self) -> list[dict]:
+        found = []
+        for name in sorted(os.listdir(os.path.join(self.folder, "learning")), reverse=True):
+            try:
+                about = self.learning(name.removesuffix(".json"))
+                found.append({k: about[k] for k in ("id", "started", "note", "finished")} | {"name": about["spec"]["name"]})
+            except (ValueError, OSError, KeyError):
+                continue
+        return found
+
+    def delete_learning(self, key: str):
+        about = self.learning(key)
+        for run in (about["first"], about["practice"], *about["again"].values()):
+            try:
+                self.delete_run(run)
+            except ExperimentError:                 # already gone
+                pass
+        os.remove(self._learning(key))
+
     # ---- self-running tests ----
 
     def new_bench(self, about: dict) -> str:
@@ -271,9 +358,8 @@ class Store:
         name = f"{trial + 1:03d}-{re.sub(r'[^a-z0-9]+', '-', model.lower()).strip('-')[:60]}"
         return os.path.join(self.run_dir(key), "trials", name)
 
-    def steps(self, key: str, model: str, trial: int) -> list[dict]:
-        """The trial's story from its traces (the runner's own, and for a coding agent its MCP server's), in order:
-        {text} the AI's words, {tool, args, result, frame} a tool call with the picture that came back."""
+    def _entries(self, key: str, model: str, trial: int) -> list[tuple[dict, str]]:
+        """What the trial's traces hold (the runner's own, and for a coding agent its MCP server's), in order, each with its folder."""
         folder, entries = self.trial_dir(key, model, trial), []
         for where, _, names in os.walk(folder):
             if "trace.jsonl" in names:
@@ -284,7 +370,18 @@ class Store:
                         except ValueError:
                             continue
         entries.sort(key=lambda e: e[0].get("t", 0))
-        recorded = {e["name"] for e, _ in entries if e.get("kind") == "call"}
+        return entries
+
+    def program_said(self, key: str, model: str, trial: int) -> str | None:
+        """What the last skill program of a trial said of its own work: done, not done, not sure, or no verdict. None if none ran."""
+        said = [e.get("said") for e, _ in self._entries(key, model, trial) if e.get("kind") == "skill_verdict"]
+        return said[-1] if said else None
+
+    def steps(self, key: str, model: str, trial: int) -> list[dict]:
+        """The trial's story from its traces: {text} the AI's words, {tool, args, result, frame} a tool call with the
+        picture that came back."""
+        entries = self._entries(key, model, trial)
+        recorded = {e["name"] for e, _ in entries if e.get("kind") == "call"} | {"practice_program" for e, _ in entries if e.get("kind") == "practice"}
         steps, start = [], entries[0][0].get("t", 0) if entries else 0
         for e, where in entries:
             step, kind = {"t": round(e.get("t", 0) - start, 1)}, e.get("kind")
@@ -296,6 +393,9 @@ class Store:
                             ok=result.get("ok", True) is not False)
                 if e.get("frame"):
                     step["frame"] = f"{where}/{e['frame']}".replace("\\", "/").removeprefix("./")
+            elif kind == "practice":
+                step.update(tool="practice_program", args={"code": e.get("code")}, ok=all(t.get("task_done") for t in e.get("tries") or []),
+                            result=json.dumps(e.get("tries"), default=str)[:3000])
             elif kind == "tool_call" and e.get("name") not in recorded:     # done, note...: no arm, no record of it
                 step.update(tool=e["name"], args=e.get("arguments") or {}, ok=True)
             elif kind in ("tool_error", "codex_error"):

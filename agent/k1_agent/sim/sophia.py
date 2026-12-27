@@ -158,6 +158,7 @@ class SophiaLake:
         self._heard = dict.fromkeys(BUTTONS, 0)             # presses the software noticed
         self.frozen = "frozen" in self.faults
         self.presses = dict.fromkeys(BUTTONS, 0)
+        self._order: list[str] = []
         self.peak_force = dict.fromkeys(BUTTONS, 0.0)
         self.bumps = 0                  # separate times the tool ran into anything that isn't a button
         self.log: list[tuple[float, str]] = []
@@ -179,6 +180,10 @@ class SophiaLake:
     def read_serial(self, port: str, after: int = 0) -> list[tuple[int, float, str]]:
         """The lines a port has printed since line number `after`, each (number, time on the board, text)."""
         return [line for line in self.serial[port] if line[0] > after]
+
+    def pressed(self) -> list[str]:
+        """Every press since the reset, in order."""
+        return list(self._order)
 
     def _show(self):
         for key, material in self._materials.items():
@@ -209,6 +214,7 @@ class SophiaLake:
             self.peak_force[name] = max(self.peak_force[name], newtons)
             if newtons >= PRESS_FORCE and name not in self._down:
                 self.presses[name] += 1
+                self._order.append(name)
                 self._pressed(name, data.time)
                 self._down[name] = data.time
             elif name in self._down:

@@ -35,9 +35,6 @@ def said_success(value) -> bool:
     """The `success` of a done call, read from the raw call: a model can send the string "false", which is truthy."""
     return value.strip().lower() == "true" if isinstance(value, str) else bool(value)
 
-AGENT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
 class ClaudeCodeError(Exception):
     pass
 
@@ -106,6 +103,7 @@ class ClaudeCodeRunner:
         self.usage: Usage | None = None
         self.cost_usd: float | None = None      # Claude Code's own estimate, at API prices
         self.turns = 0
+        self.over_budget = False
         self.error: str | None = None           # an error the CLI reported in its event stream
         self.outcome: tuple[bool, str] | None = None    # from the agent's done(success, summary) call
 
@@ -125,7 +123,7 @@ class ClaudeCodeRunner:
         cmd = launcher + ["-p", prompt, "--output-format", "stream-json", "--verbose",
                "--mcp-config", self.mcp_config(), "--strict-mcp-config", "--tools", "",
                "--allowedTools", "mcp__k1", "--permission-mode", "dontAsk",
-               "--no-session-persistence"]
+               "--no-session-persistence", "--setting-sources", "project"]    # not this person's own settings and plugins
         if self.model:
             cmd += ["--model", self.model]
         if self.effort:
@@ -135,7 +133,7 @@ class ClaudeCodeRunner:
         return cmd + ["--append-system-prompt", system_rules()]     # last: a .cmd launcher drops all after a line break
 
     def environment(self) -> dict:
-        env = dict(os.environ, K1_WEB_TOKEN=self.client.token)     # for the MCP server Claude Code starts
+        env = dict(os.environ, K1_WEB_TOKEN=self.client.token, MCP_TOOL_TIMEOUT="900000")     # for the MCP server Claude Code starts
         env.pop("K1_WEB_AGENT_TOKEN", None)     # so it signs in with exactly this runner's token
         if not self.use_api_key:
             # with an API key in the environment Claude Code bills the API instead of the signed-in account
@@ -183,6 +181,9 @@ class ClaudeCodeRunner:
             self.turns = event.get("num_turns") or 0
             self.trace.log("claude_code_result", subtype=event.get("subtype"), is_error=event.get("is_error"),
                            cost_usd=self.cost_usd, turns=self.turns, usage=self.usage.as_dict())
+            if event.get("subtype") == "error_max_budget_usd":
+                self.over_budget = True         # it had its chance: a result, not an error
+                return None
             if event.get("is_error") and event.get("subtype") != "error_max_turns":
                 # the session didn't run the task (usage limit, a model the plan lacks...): an error, not a result
                 self.error = (event.get("result") or event.get("subtype") or "error")[:500]
@@ -195,7 +196,7 @@ class ClaudeCodeRunner:
         self.trace.log("task", task=task, mode=mode, provider=self.name, model=self.model)
         proc = subprocess.Popen(self.command_line(task, mode), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                                env=self.environment(), cwd=AGENT_DIR)
+                                env=self.environment(), cwd=self.trace.dir)     # not here: it would load this project's memory
         ended = []          # why the watcher ended the session: "stopped" or "timeout"
 
         def watch():
@@ -229,6 +230,8 @@ class ClaudeCodeRunner:
         elif self.outcome is not None:
             success, summary = self.outcome
             result = RunResult(success, summary, "done", self.trace.dir)
+        elif self.over_budget:
+            result = RunResult(False, f"ended at its limit of ${self.max_budget_usd:g}", "budget", self.trace.dir)
         elif final is None:
             detail = self.error or "".join(stderr_lines).strip()[-500:] or f"exit code {proc.returncode}"
             result = RunResult(False, f"{self.label} failed: {detail}", "error", self.trace.dir)

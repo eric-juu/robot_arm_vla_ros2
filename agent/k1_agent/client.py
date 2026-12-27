@@ -233,6 +233,19 @@ class K1Client:
         """Show a line in the web page's agent log."""
         self.send({"type": "agent_note", "text": text})
 
+    def console(self, lines: int = 60) -> list[dict] | None:
+        """The last lines the dev board printed, [{port, time, text}], or None when this server has no board's console."""
+        req = urllib.request.Request(f"{self.http_url}/console?lines={int(lines)}", headers={"Authorization": f"Bearer {self.token}"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as response:
+                return json.load(response)["lines"]
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise K1Error(f"console failed: HTTP {e.code}") from e
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise K1Error(f"console failed: {e}") from e
+
     def snapshot(self) -> bytes | None:
         """Latest camera frame as JPEG, or None when the camera has no frame."""
         req = urllib.request.Request(self.http_url + "/snapshot.jpg",

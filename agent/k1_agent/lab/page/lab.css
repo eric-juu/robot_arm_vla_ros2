@@ -43,7 +43,7 @@ fieldset p { margin: 0 0 10px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 14px; }
 .field { display: grid; gap: 4px; margin-bottom: 12px; font-size: 13px; color: var(--muted); align-content: start; }
 .field > :not(span) { font-size: 15px; width: 100%; }
-#models { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px; margin-bottom: 12px; }
+#models, .models { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px; margin-bottom: 12px; }
 .model { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
 .model:has(:checked) { border-color: var(--accent); }
 .model:has(:disabled) { cursor: not-allowed; color: var(--muted); }
@@ -82,3 +82,5 @@ td { font-variant-numeric: tabular-nums; }
 .step code { font: 13px/1.4 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 .step img { width: min(100%, 320px); border-radius: 6px; margin-top: 6px; display: block; }
 #tip { position: fixed; z-index: 2; pointer-events: none; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 13px; max-width: 300px; box-shadow: 0 4px 14px rgb(0 0 0 / .2); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 ui-monospace, Consolas, monospace; }
+summary { cursor: pointer; padding: 6px 0; }

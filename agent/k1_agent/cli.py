@@ -73,8 +73,12 @@ def make_prims(config, args, client, trace=None) -> Primitives:
 
 
 def make_toolbox(config, args, client, trace=None, operator=None) -> ArmToolbox:
+    practice = None
+    if config.get("practice"):                  # only the Lab writes this, for a learning session
+        from k1_agent.lab.practice import Practice
+        practice = Practice(**config["practice"])
     return ArmToolbox(make_prims(config, args, client, trace), SkillLibrary(config["skills_dir"]), operator,
-                      profile=args.profile or config["profile"], program_timeout=config["program_timeout"])
+                      profile=args.profile or config["profile"], program_timeout=config["program_timeout"], practice=practice)
 
 
 def default_physics(scene: str) -> str:

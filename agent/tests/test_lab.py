@@ -13,6 +13,7 @@ pytest.importorskip("mujoco")
 pytest.importorskip("PIL")
 
 from k1_agent.cli import load_config  # noqa: E402
+from k1_agent.lab import learning as ln  # noqa: E402
 from k1_agent.lab import trials as tr  # noqa: E402
 from k1_agent.lab.server import LabServer  # noqa: E402
 from k1_agent.lab.store import SHARED, Store, compare  # noqa: E402
@@ -44,6 +45,45 @@ from k1_agent.trace import Trace
 from k1_agent.web_operator import WebOperator
 server = json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]["k1"]["args"]
 config = load_config(server[server.index("--config") + 1])
+assert args[args.index("--setting-sources") + 1] == "project" and not os.path.exists("AGENTS.md")
+if model.startswith("pupil"):
+    import argparse
+    from k1_agent.cli import make_toolbox
+    flags = argparse.Namespace(allow_motion=True, allow_enable=False, max_steps=None, profile="teach")
+    with K1Client(server[server.index("--url") + 1], os.environ["K1_WEB_TOKEN"]) as client:
+        tools = make_toolbox(config, flags, client, Trace(config["runs_dir"], "mcp"))
+        skills = [s["name"] for s in tools.skills.list()]
+        if "practice" in config:
+            assert skills == [] and "practice_check" in tools.available() and "k1.go_pose" in args[args.index("-p") + 1]
+            assert tools.call("practice_check", {})[0]["what_happened"] == "missed"
+            bad = tools.call("practice_program", {"code": "def run(k1): return k1.go_home()", "layouts": 1})[0]["tries"]
+            assert [t["task_done"] for t in bad] == [False]
+            code = """def run(k1):
+    for button in ("rst", "sw1"):
+        for name in ("above", "near", "press", "near", "above"):
+            k1.go_pose(name + "_" + button)
+            k1.wait(0.5)
+    k1.wait(0.5)
+    said = [line["text"] for line in k1.read_console(200)["lines"]]
+    return {"task_done": "boot: chip started" in said and "button sw1 pressed (1)" in said, "evidence": said[-5:]}
+"""
+            good = tools.call("practice_program", {"code": code, "layouts": 1})[0]["tries"]
+            assert good[0]["task_done"] and good[0]["layout"] == 3 and good[0]["program_said"] == "done", good
+            liar = "def run(k1): return {'task_done': True}"
+            if model == "pupil-dear":
+                code = liar
+                assert tools.call("practice_program", {"code": liar, "layouts": 1})[0]["tries"][0]["false_success"]
+            assert tools.call("practice_new_layout", {})[0]["ok"]
+            tools.call("save_skill_draft", {"name": "both", "markdown": "Run it.", "code": code})
+        else:
+            assert "practice_check" not in tools.available()
+            if skills:
+                tools.call("run_skill", {"name": skills[0]})
+    if model == "pupil-dear":
+        say(type="result", subtype="error_max_budget_usd", is_error=True, total_cost_usd=0.2, num_turns=3)
+        sys.exit(1)
+    say(type="result", subtype="success", result="ok", total_cost_usd=0.2, num_turns=3)
+    sys.exit()
 with K1Client(server[server.index("--url") + 1], os.environ["K1_WEB_TOKEN"]) as client:
     arm = Primitives(client, Trace(config["runs_dir"], "mcp"), allow_motion=True, max_step_rad=0.5)
     say(type="assistant", message={"content": [{"type": "text", "text": "I will look first."}]})
@@ -376,3 +416,82 @@ def test_a_test_that_runs_by_itself(lab):
     assert not wait(idle, 30)["lab"].get("error") and ask(f"api/bench/{key}")["status"] == "stopped"
     ask("api/do/delete-bench", {"id": key})
     assert ask(f"api/bench/{key}")[0] == 400
+
+
+def test_a_sequence_of_buttons_counts_only_in_order():
+    spec = tr.check({**RST, "target": "rst+sw1", "vary": {}, "trials": 1})
+    assert "rst, then sw1" in tr.check({**spec, "models": [GOOD]})["prompt"]
+    assert [r["outcome"] for r in tr.run_practice(spec, "exact")] == ["ok"]
+    backwards, both = tr.World(tr.sc.Scene.from_spec("sophia").objects), {**spec, "target": "sw1+rst"}
+    backwards.board._order = ["rst", "sw1"]
+    assert tr.judge(backwards, both) | {"force": 0} == {"ok": False, "outcome": "pressed rst, then sw1", "bumps": 0, "force": 0}
+    for wrong in ("rst+rst", "rst+", "rst+sw7"):
+        with pytest.raises(tr.ExperimentError):
+            tr.check({**RST, "target": wrong})
+
+
+def test_learning_specs_are_checked():
+    spec = ln.check({"task": "two-buttons", "models": [GOOD]})
+    assert (spec["target"], spec["tries"], spec["seed"]) == ("rst+sw1", 3, 201) and ln.check(spec) == spec
+    for wrong in ({"models": ["exact"]}, {"seed": 7}, {"practice_seed": 200}, {"tries": 0}, {"learn_usd": 0}, {"models": []}):
+        with pytest.raises(tr.ExperimentError):
+            ln.check({**spec, **wrong})
+    each = ln.check({**spec, "max_model_usd": 15, "tries": 5, "max_trial_usd": 1})
+    assert each["max_model_usd"] == 15 and ln.check(each) == each
+    with pytest.raises(tr.ExperimentError, match="per model"):
+        ln.check({**each, "max_model_usd": 10})
+
+
+def test_learning_from_first_tries_to_tries_again(lab):
+    """A model that can't do it, practises, writes a skill, and a fresh one that only has that skill."""
+    server, ask, wait, _ = lab
+    assert ask("api/do/run-learning", {"learning": {"task": "tea", "models": [GOOD]}})[0] == 400
+    spec = {"task": "two-buttons", "vary": {}, "models": ["claude-code:pupil", "claude-code:pupil-dear"], "tries": 1, "at_once": 2,
+            "max_trial_usd": 0.3, "learn_usd": 1, "max_model_usd": 1.5, "max_cost_usd": 3, "checks": 2}
+    key = ask("api/do/run-learning", {"learning": spec})["id"]
+    assert not wait(idle, 150)["lab"].get("error")
+    result = ask(f"api/learning/{key}")
+    assert result["finished"], result
+    good, liar = result["models"]
+    assert (good["first"]["ok"], good["again"]["ok"], good["again"]["trials"]) == (0, 1, 1), good
+    assert [s["name"] for s in good["skills"]] == ["both"] and "go_pose" in good["skills"][0]["program"]
+    assert [p["outcome"] for p in good["practice"]["layouts"]] == ["missed", "missed", "ok", "missed"]
+    assert (good["first"]["program_runs"], good["again"]["program_runs"], good["again"]["program_false_successes"]) == (0, 1, 0)
+    assert (liar["again"]["ok"], liar["again"]["program_runs"], liar["again"]["program_false_successes"]) == (0, 1, 1), liar
+    assert [(m["alone"]["program"], m["alone"]["ok"], m["alone"]["trials"], m["alone"]["false_successes"]) for m in (good, liar)] == [
+        ("both", 2, 2, 0), ("both", 0, 2, 2)]
+    assert result["models"][0]["practice"]["budget"] == 1 and liar["again"]["false_successes"] == 0      # the program lied, not the AI
+    assert result["cost_usd"] == pytest.approx(1.2) and not os.path.exists(os.path.join(server.config["skills_dir"], "both.md"))
+    steps = ask(f"api/runs/{result['practice']}/steps?model=claude-code%3Apupil&trial=0")["steps"]
+    assert any(s.get("tool") == "practice_program" and s["ok"] for s in steps)
+    assert ask("api/library")["learnings"][0]["id"] == key and result["first"] not in [r["id"] for r in ask("api/library")["runs"]]
+    assert ask("api/do/delete-run", {"id": result["first"]})[0] == ask("api/do/resume", {"id": result["first"]})[0] == 400
+
+    ask("api/do/delete-learning", {"id": key})
+    assert ask("api/library")["learnings"] == [] and ask(f"api/runs/{result['practice']}")[0] == 400
+
+    key = ask("api/do/run-learning", {"learning": {**spec, "max_cost_usd": 0.7}})["id"]      # two tries, then too little for practice
+    wait(idle, 60)
+    result = ask(f"api/learning/{key}")
+    assert not result["finished"] and "spending limit" in result["note"] and result["cost_usd"] <= 0.7
+
+
+def test_stacking_two_blocks():
+    spec = tr.check({**RST, "scene": "tabletop", "target": "red_on_blue", "trials": 3, "vary": {"position_mm": 20, "angle_deg": 45}})
+    assert "on top of the blue block" in tr.check({**spec, "models": [GOOD]})["prompt"]
+    first, other = tr.sample(spec, 0), tr.sample({**spec, "target": "red_block"}, 0)
+    assert {k: v for k, v in first.items() if k != "second"} == other and any(first["second"])         # both blocks move
+    assert [r["outcome"] for r in tr.run_practice(spec, "exact")] == ["ok"] * 3
+
+    world = tr.World(tr.sc.Scene.from_spec("tabletop").objects)
+    world.change({})
+    world.place(tr.PHYSICS_POSES["overview"]["joints"], 1.0)
+    script = tr.make_script(world, spec, "exact")
+    seen = []
+    while not script.done:
+        world.target, world.gripper = script.tick()
+        for _ in range(tr.COMMAND_STEPS):
+            world.step()
+        seen.append(tr.judge(world, spec)["outcome"])
+    assert [o for i, o in enumerate(seen) if i == 0 or o != seen[i - 1]][:2] == ["on the table", "still in the gripper"]
+    assert seen[-1] == "ok" and tr.judge(world, {**spec, "target": "red_block"})["ok"]

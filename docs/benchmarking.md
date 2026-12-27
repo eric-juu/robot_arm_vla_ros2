@@ -105,6 +105,8 @@ To add a level or a task, first run it with the two methods without AI. Keep it 
 
 ### With and without a skill
 
+To see whether a model can *make* the skill itself, use [Can it learn by itself?](learning.md) instead. This section is about a skill that already exists.
+
 The Lab has no switch for this yet, but it uses the skills folder named in its config file. To test without any skills:
 
 ```bash

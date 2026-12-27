@@ -217,6 +217,16 @@ class Primitives:
         except ValueError as e:
             return fail("bad_arguments", str(e))
 
+    @primitive()
+    def read_console(self, lines: int = 60) -> dict:
+        """The last lines the dev board printed on its serial ports, oldest first, each {port, time, text}."""
+        if isinstance(lines, bool) or not isinstance(lines, int) or not 1 <= lines <= 500:
+            return fail("bad_arguments", "lines must be a whole number from 1 to 500")
+        found = self.client.console(lines)
+        if found is None:
+            return fail("unavailable", "there is no console here")
+        return {"ok": True, "lines": found}
+
     @primitive(frame=True, motion=True)
     def move_joints(self, positions, timeout: float | None = None) -> dict:
         """Move to absolute joint angles (rad). `positions` is 6 numbers or {joint: angle} for some joints."""

@@ -24,6 +24,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, ValidationError, create_model
 
+from k1_agent.client import K1Error
 from k1_agent.primitives import ARM_JOINTS, Primitives, fail
 from k1_agent.providers.base import ToolSpec
 
@@ -170,17 +171,24 @@ class Toolbox:
 
     @tool()
     def done(self, success: bool, summary: str) -> dict:
-        """Finish the task. Only claim success if fresh evidence (the latest camera frame) shows it; otherwise
+        """Finish the task. Only claim success if fresh evidence (the latest camera frame, the board's console) shows it; otherwise
         call done with success false and say what went wrong."""
         self.outcome = (bool(success), str(summary))
         return {"ok": True}
+
+
+def program_said(returned) -> str:
+    """A skill program's own verdict: it returns {"task_done": True | False | None, "evidence": "..."}."""
+    if not isinstance(returned, dict) or "task_done" not in returned:
+        return "no verdict"
+    return {True: "done", False: "not done"}.get(returned["task_done"], "not sure") if isinstance(returned["task_done"], bool) else "not sure"
 
 
 class ArmToolbox(Toolbox):
     """The K1 arm's tools, over the primitive API (which applies the interlocks and writes the trace)."""
 
     def __init__(self, prims: Primitives, skills=None, operator=None, profile: str = "teach",
-                 program_timeout: float = 120.0):
+                 program_timeout: float = 120.0, practice=None):
         super().__init__(prims.trace)
         if profile not in PROFILES:
             raise ValueError(f"profile must be one of {PROFILES}, not {profile!r}")
@@ -189,6 +197,8 @@ class ArmToolbox(Toolbox):
         self.operator = operator
         self.profile = profile
         self.program_timeout = program_timeout
+        self._console: bool | None = None       # not asked yet
+        self.practice = practice                # lab.practice.Practice, only while an AI learns a task in the simulator
 
     # ---- session ----
 
@@ -199,6 +209,20 @@ class ArmToolbox(Toolbox):
     @property
     def has_skills(self) -> bool:
         return self.skills is not None
+
+    @property
+    def has_practice(self) -> bool:
+        return self.practice is not None
+
+    @property
+    def has_console(self) -> bool:
+        """Is there a dev board whose console can be read?"""
+        if self._console is None:
+            try:
+                self._console = self.prims.client.console(1) is not None
+            except (AttributeError, K1Error):       # a stand-in client, or a server without one
+                return False
+        return self._console
 
     @property
     def can_enable(self) -> bool:
@@ -262,6 +286,12 @@ class ArmToolbox(Toolbox):
     def observe(self) -> dict:
         """Arm state (joint angles in rad, gripper, limits, saved poses) and a fresh wrist-camera image."""
         return self.prims.observe()
+
+    @tool(program=True, needs="has_console")
+    def read_console(self, lines: Annotated[int, Field(ge=1, le=500)] = 60) -> dict:
+        """The last lines the dev board printed on its serial ports (soc: the chip, fpga: the FPGA), oldest first, each
+        with the board's time in seconds. A silent port proves nothing: the chip may be off, or a cable loose."""
+        return self.prims.read_console(lines)
 
     @tool(program=True)
     def list_poses(self) -> dict:
@@ -358,8 +388,11 @@ class ArmToolbox(Toolbox):
         result = self.run_program(code)
         from k1_agent.sandbox import jsonable
 
+        said = program_said(result.returned)
+        if self.trace is not None:
+            self.trace.log("skill_verdict", skill=name, said=said)
         observation = self.prims.observe()
-        return {"ok": result.ok and result.returned is not False, "skill": name, "error": result.error,
+        return {"ok": result.ok and result.returned is not False and said != "not done", "skill": name, "error": result.error,
                 "returned": jsonable(result.returned), "printed": result.output[-20:],
                 "joints": observation.get("joints"), "image": observation.get("image")}
 
@@ -374,3 +407,56 @@ class ArmToolbox(Toolbox):
         except ValueError as e:
             return fail("not_saved", str(e))
         return {"ok": True, "saved_for_review": path}
+
+    # ---- practice, in the simulator only ----
+
+    def _new_layout(self) -> dict:
+        started = self.practice.new()
+        if started["ok"]:
+            self.prims.steps_used = 0           # every layout has the whole step budget, as the real try will
+        return started
+
+    @tool(frame=True, needs="has_practice")
+    def practice_new_layout(self) -> dict:
+        """Start again: everything goes back to its start, on a new practice layout. Your saved poses are forgotten and
+        the motion steps start from zero. The camera frame shows the new layout."""
+        started = self._new_layout()
+        if not started["ok"]:
+            return started
+        seen = self.prims.observe()
+        return {**started, "joints": seen.get("joints"), "poses": seen.get("poses"), "image": seen.get("image")}
+
+    @tool(needs="has_practice")
+    def practice_check(self) -> dict:
+        """What really happened on this practice layout so far, from the simulator itself, and whether that does the
+        task. The real try has no such tool."""
+        return self.practice.check()
+
+    @tool(frame=True, needs="has_practice")
+    def practice_program(self, code: str, layouts: Annotated[int, Field(ge=1, le=3)] = 1) -> dict:
+        """Try a program (`def run(k1): ...`) on 1 to 3 new practice layouts, each from the start. Returns for each what
+        the program returned and printed, what really happened, and whether the program said it was done when it wasn't.
+        The camera frame is the last one."""
+        from k1_agent.sandbox import check_program, jsonable
+
+        problem = check_program(code)
+        if problem:
+            return fail("bad_program", problem)
+        tries = []
+        for _ in range(layouts):
+            started = self._new_layout()
+            if not started["ok"]:
+                if not tries:
+                    return started
+                break
+            result = self.run_program(code)
+            found = self.practice.check()
+            said = program_said(result.returned)
+            tries.append({"layout": started["layout"], "task_done": found.get("task_done"), "what_happened": found.get("what_happened"),
+                          "program_said": said, "false_success": said == "done" and found.get("task_done") is False,
+                          "error": result.error, "returned": jsonable(result.returned), "printed": result.output[-40:],
+                          "motion_steps": self.prims.steps_used})
+        if self.trace is not None:
+            self.trace.log("practice", code=code, tries=tries)
+        self.prims.observe()
+        return {"ok": True, "tries": tries, "minutes_left": self.practice.check().get("minutes_left")}

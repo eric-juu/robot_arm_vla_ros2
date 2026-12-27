@@ -9,6 +9,7 @@ import time
 from k1_agent import accounts
 from k1_agent.lab import trials as tr
 from k1_agent.evals.evaluate import skills_hash
+from k1_agent.lab import learning as ln
 from k1_agent.lab.failures import failures
 from k1_agent.lab.runner import MAX_ROUNDS, Busy, Lab
 from k1_agent.lab.store import Store
@@ -65,6 +66,11 @@ class LabServer:
         self._check_ready(suite["models"])
         return {"id": self.lab.run_suite(suite)}
 
+    def start_learning(self, data: dict) -> dict:
+        spec = ln.check(data.get("learning"))
+        self._check_ready(spec["models"])
+        return {"id": self.lab.run_learning(spec)}
+
     def _check_ready(self, models: list[str]):
         found = self.accounts
         for model in models:
@@ -108,6 +114,7 @@ class LabServer:
                     "suite_runs": store.suite_runs(), "targets": tr.SCENES, "limits": tr.VARY,
                     "prompts": tr.PROMPTS, "max_trials": tr.MAX_TRIALS, "max_ai_trials": tr.MAX_AI_TRIALS,
                     "max_tasks": tr.MAX_TASKS, "faults": sophia.FAULTS, "max_rounds": MAX_ROUNDS,
+                    "learnings": store.learnings(), "learn_tasks": ln.TASKS,
                     "benches": [{k: b.get(k) for k in ("id", "kind", "started", "status", "fault")} for b in store.benches()]}
 
         @app.get("/api/bench/{key}")
@@ -120,6 +127,10 @@ class LabServer:
                 return FileResponse(store.bench_picture(key, step))
             except tr.ExperimentError as e:
                 raise HTTPException(status_code=404, detail=str(e)) from e
+
+        @app.get("/api/learning/{key}")
+        def learning(key: str):
+            return answer(lambda: store.learning_result(key))
 
         @app.get("/api/failures")
         def failure_log():
@@ -157,14 +168,20 @@ class LabServer:
         def delete_run(d):
             if lab.busy() and lab.now.get("run") == d.get("id"):
                 raise Busy("stop it first")
-            if store.run(d.get("id")).get("suite"):
-                raise tr.ExperimentError("this run is part of a suite; delete the suite's run instead")
+            about = store.run(d.get("id"))
+            if about.get("suite") or about.get("learning"):
+                raise tr.ExperimentError("this run is part of something bigger, such as a suite's run; delete that instead")
             store.delete_run(d.get("id"))
 
         def delete_suite_run(d):
             if lab.busy() and lab.now.get("suite") == d.get("id"):
                 raise Busy("stop it first")
             store.delete_suite_run(d.get("id"))
+
+        def delete_learning(d):
+            if lab.busy() and lab.now.get("learning") == d.get("id"):
+                raise Busy("stop it first")
+            store.delete_learning(d.get("id"))
 
         def delete_bench(d):
             if lab.busy() and lab.now.get("bench") == d.get("id"):
@@ -174,6 +191,9 @@ class LabServer:
         actions = {
             "run-bench": lambda d: {"id": lab.run_bench(d.get("kind"), d.get("seed", 1), d.get("fault") or "", d.get("rounds", 10))},
             "delete-bench": delete_bench,
+            "run-learning": self.start_learning,
+            "resume-learning": lambda d: lab.resume_learning(d.get("id"), d.get("max_cost_usd")),
+            "delete-learning": delete_learning,
             "save": lambda d: {"id": store.save(d.get("experiment"), d.get("id"))},
             "delete": lambda d: store.delete(d.get("id")),
             "delete-run": delete_run,

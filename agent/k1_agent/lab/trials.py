@@ -13,10 +13,15 @@ models        taught  the arm repeats poses taught with the board (or block) in 
               exact   poses calculated from where it really is: the best that perfect sight could do
               others  an AI, named as for `k1-agent eval`: it gets `prompt` and drives the arm itself, in real time
 vary          how far each thing may be from the ideal, in both directions, evenly spread: see VARY
+target        the button or block; "rst+sw1" is several buttons, each once and in that order;
+              "red_on_blue" is a stack of two blocks
+max_trial_usd ends an AI trial that has cost this much (Claude Code only); no trial starts that could pass max_cost_usd
 max_cost_usd  no new AI trial starts once the run has cost this much
 at_once       AI trials that run side by side, each in its own simulator
 
-A press counts if the target button was pressed and no other. A pick counts if the block is off the table at the end.
+A press counts if the target button was pressed and no other; several buttons count if exactly those were pressed, once
+each, in order. A pick counts if the block is off the table at the end, a stack if the red block
+stands on the blue one and the gripper has let go.
 Version 1 named one of taught | exact | ai as `who`; check() still reads it.
 
 A suite is several tasks run as one benchmark, with the same models, trials and spending limit for all of them:
@@ -44,14 +49,40 @@ DEFAULT_COST_USD = 5.0
 SPEED = 0.5                     # rad/s, as `k1-agent sim`
 GRIP_POINT = 0.100              # how far ahead of link6 the fingers hold a block, m (PHOTO_WRIST.grasp_offset)
 PICK = {"above": 0.075, "at": 0.017}    # heights of that point over the table, m
+STACK = "red_on_blue"           # a target of "tabletop": two blocks, and both lie somewhere else in every trial
+ON_TOP = {"xy": 0.015, "z": (0.040, 0.050)}     # where the red block's centre must end up over the blue one's, and how high
 LIFTED = 0.035                  # a block's centre this high is off the table
 PROMPTS = {"sophia": "Press the button {target} on the dev board once, using the stylus in the gripper. "
                      "Don't press any other button.",
+           "sequence": "Press these buttons on the dev board, once each and in this order: {target}. Use the stylus in the "
+                       "gripper, and don't press any other button. The board isn't always exactly where it was when the "
+                       "poses were saved.",
+           "stack": "Put the red block on top of the blue block, let go of it and move the gripper away, so that the red "
+                    "block stays there.",
            "tabletop": "Pick up the red block and hold it above the table."}
 
 
 class ExperimentError(ValueError):
     pass
+
+
+def buttons(target: str) -> list[str]:
+    """The buttons of a target on the Sophia Lake, in order."""
+    return target.split("+")
+
+
+def is_target(scene: str, target) -> bool:
+    if scene == "sophia" and isinstance(target, str) and "+" in target:
+        names = buttons(target)
+        return len(set(names)) == len(names) and set(names) <= set(SCENES[scene])
+    return target in SCENES[scene] or scene == "tabletop" and target == STACK
+
+
+def standard_prompt(scene: str, target: str) -> str:
+    if target == STACK:
+        return PROMPTS["stack"]
+    several = "+" in target
+    return PROMPTS["sequence" if several else scene].format(target=", then ".join(buttons(target)) if several else target)
 
 
 def check(spec: dict) -> dict:
@@ -76,7 +107,7 @@ def check(spec: dict) -> dict:
     if scene not in SCENES:
         raise ExperimentError(f"scene must be one of {', '.join(SCENES)}")
     target = spec.get("target") or SCENES[scene][0]
-    if target not in SCENES[scene]:
+    if not is_target(scene, target):
         raise ExperimentError(f"target must be one of {', '.join(SCENES[scene])}")
     if not isinstance(models, list) or not models:
         raise ExperimentError("choose at least one model")
@@ -94,8 +125,10 @@ def check(spec: dict) -> dict:
              "seed": number(spec.get("seed", 1), 0, 1_000_000, "seed", True),
              "vary": {k: number(v, 0, VARY[k], k) for k, v in vary.items() if v}, "models": list(models)}
     if ai:
-        clean["prompt"] = (str(spec.get("prompt") or "").strip() or PROMPTS[scene].format(target=target))[:2000]
+        clean["prompt"] = (str(spec.get("prompt") or "").strip() or standard_prompt(scene, target))[:2000]
         clean["max_cost_usd"] = number(spec.get("max_cost_usd", DEFAULT_COST_USD), 0.01, 1000, "the spending limit")
+        if spec.get("max_trial_usd") is not None:
+            clean["max_trial_usd"] = number(spec["max_trial_usd"], 0.01, 1000, "the limit per trial")
         clean["at_once"] = number(spec.get("at_once", 1), 1, MAX_AT_ONCE, "at once", True)
     return clean
 
@@ -156,7 +189,11 @@ def sample(spec: dict, trial: int) -> dict:
     draw = mulberry32(spec["seed"] * 1_000_003 + trial)
     u = [2 * draw() - 1 for _ in range(8)]      # always all eight, so that changing one setting leaves the others
     v = {k: spec["vary"].get(k, 0.0) for k in VARY}
-    return {"x": u[0] * v["position_mm"] / 1000, "y": u[1] * v["position_mm"] / 1000,
+    second = {}
+    if spec.get("target") == STACK:
+        w = [2 * draw() - 1 for _ in range(3)]
+        second = {"second": [w[0] * v["position_mm"] / 1000, w[1] * v["position_mm"] / 1000, math.radians(w[2] * v["angle_deg"])]}
+    return {**second, "x": u[0] * v["position_mm"] / 1000, "y": u[1] * v["position_mm"] / 1000,
             "yaw": math.radians(u[2] * v["angle_deg"]), "light": 1 + u[3] * v["light"],
             "motors": 1 + u[4] * v["motors"], "friction": 1 + u[5] * v["friction"],
             "stylus": [u[6] * v["stylus_mm"] / 1000, u[7] * v["stylus_mm"] / 1000]}
@@ -194,28 +231,55 @@ def make_script(world: World, spec: dict, who: str) -> Script:
     """The moves for `spec` in `world`, whose change() for this trial has been made."""
     place = world.moved if who == "exact" else world.subject()
     if spec["scene"] == "sophia":
-        poses = {}
-        for name, height in APPROACH.items():
-            x, y, z = sophia.to_world(place, *sophia.BUTTONS[spec["target"]], sophia.BUTTON_TOP + height)
-            inward = 1 - INWARD / math.hypot(x, y)
-            poses[name] = aim(world.model, [x * inward, y * inward, z])
-        moves = [(poses[name], 0.0, 8) for name in ("above", "near", "press", "near", "above")]
+        moves = []
+        for button in buttons(spec["target"]):
+            poses = {}
+            for name, height in APPROACH.items():
+                x, y, z = sophia.to_world(place, *sophia.BUTTONS[button], sophia.BUTTON_TOP + height)
+                inward = 1 - INWARD / math.hypot(x, y)
+                poses[name] = aim(world.model, [x * inward, y * inward, z])
+            moves += [(poses[name], 0.0, 8) for name in ("above", "near", "press", "near", "above")]
     else:
-        x, y, _ = place["xyz"]
-        turn = (place.get("yaw", 0.0) - math.atan2(y, x) + math.pi / 4) % (math.pi / 2) - math.pi / 4
-        above, at = (aim(world.model, [x, y, h], GRIP_POINT, roll=-turn) for h in (PICK["above"], PICK["at"]))
-        moves = [(above, 1.0, 8), (at, 1.0, 8), (at, 0.0, 20), (above, 0.0, 14)]
+        def over(place, *heights):
+            x, y, _ = place["xyz"]
+            turn = (place.get("yaw", 0.0) - math.atan2(y, x) + math.pi / 4) % (math.pi / 2) - math.pi / 4
+            return [aim(world.model, [x, y, h], GRIP_POINT, roll=-turn) for h in heights]
+        if spec["target"] == STACK:
+            above, at = over(place, 0.090, 0.022)
+            blue = world.moved_second if who == "exact" else next(o for o in world.objects if o["name"] == "blue_block")
+            high, on = over(blue, 0.090, 0.056)
+            moves = [(above, 1.0, 8), (at, 1.0, 8), (at, 0.0, 20), (above, 0.0, 10), (high, 0.0, 14), (on, 0.0, 14), (on, 1.0, 14),
+                     (high, 1.0, 14)]
+        else:
+            above, at = over(place, PICK["above"], PICK["at"])
+            moves = [(above, 1.0, 8), (at, 1.0, 8), (at, 0.0, 20), (above, 0.0, 14)]
     return Script(PHYSICS_POSES["overview"]["joints"], moves)
 
 
 def judge(world: World, spec: dict) -> dict:
     """What came of a trial, from the world itself."""
     if world.board is not None:
+        wanted = buttons(spec["target"])
+        force = round(min(world.board.peak_force[b] for b in wanted), 1)
+        if len(wanted) > 1:
+            pressed = world.board.pressed()
+            return {"ok": pressed == wanted, "outcome": "ok" if pressed == wanted else "pressed " + ", then ".join(pressed)
+                    if pressed else "missed", "bumps": world.board.bumps, "force": force}
         presses = {k: n for k, n in world.board.presses.items() if n}
         wrong = sorted(set(presses) - {spec["target"]})
         outcome = f"pressed {', '.join(wrong)}" if wrong else "ok" if presses else "missed"
         return {"ok": outcome == "ok", "outcome": outcome, "bumps": world.board.bumps,
-                "force": round(world.board.peak_force[spec["target"]], 1)}
+                "force": force}
+    if spec["target"] == STACK:
+        red, blue = (world.data.body(name).xpos for name in ("red_block", "blue_block"))
+        off = math.hypot(red[0] - blue[0], red[1] - blue[1])
+        if world.touches_gripper("red_block"):
+            outcome = "still in the gripper" if red[2] > LIFTED else "on the table"
+        elif off <= ON_TOP["xy"] and ON_TOP["z"][0] <= red[2] <= ON_TOP["z"][1]:
+            outcome = "ok"
+        else:
+            outcome = "on the table"
+        return {"ok": outcome == "ok", "outcome": outcome}
     height = float(world.data.body(spec["target"]).xpos[2])
     return {"ok": height > LIFTED, "outcome": "ok" if height > LIFTED else "not lifted"}
 

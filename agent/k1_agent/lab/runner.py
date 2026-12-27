@@ -23,6 +23,7 @@ from k1_agent import bench, blocks
 from k1_agent.client import K1Client, StoppedByOperator
 from k1_agent.evals.evaluate import AutoOperator, Page, parse_model, versions
 from k1_agent.lab import trials as tr
+from k1_agent.lab.learning import Learning, check as check_learning
 from k1_agent.lab.store import Store
 from k1_agent.pricing import Spending
 from k1_agent.primitives import Primitives
@@ -106,19 +107,26 @@ class Lab:
             self.now = {"state": "running", **now}
 
         def body():
-            end = {"state": "idle", "last": now.get("run"), "last_suite": now.get("suite"), "last_bench": now.get("bench")}
+            end = {"state": "idle", "last": now.get("run"), "last_suite": now.get("suite"), "last_bench": now.get("bench"),
+                   "last_learning": now.get("learning")}
             try:
                 end.update(work() or {})
             except Exception as e:
                 end["error"] = f"{type(e).__name__}: {e}"[:300]
             finally:
-                for worker in self.workers:
-                    worker.close()
-                self.workers = []
+                self.close_workers()
                 self.now = end
 
         self._thread = threading.Thread(target=body, daemon=True)
         self._thread.start()
+
+    def add_worker(self, scene: str):
+        self.workers = self.workers + [Worker(scene)]
+
+    def close_workers(self):
+        workers, self.workers = self.workers, []
+        for worker in workers:
+            worker.close()
 
     def stop(self):
         self._cancel.set()
@@ -155,6 +163,21 @@ class Lab:
         self._start_suite(key)
         return key
 
+    def run_learning(self, spec: dict) -> str:
+        if self.busy():
+            raise Busy("something is already running; stop it or wait for it to finish")
+        key = self.store.new_learning(spec, versions(self.config, self.config["skills_dir"]))
+        self._start({"learning": key}, lambda: Learning(self, key).run())
+        return key
+
+    def resume_learning(self, key: str, max_cost_usd: float | None = None):
+        if self.busy():
+            raise Busy("something is already running; stop it or wait for it to finish")
+        if max_cost_usd is not None:
+            self.store.update_learning(key, spec=check_learning({**self.store.learning(key)["spec"], "max_cost_usd": max_cost_usd}))
+        self.store.update_learning(key, note="")
+        self._start({"learning": key}, lambda: Learning(self, key).run())
+
     def _start_suite(self, key: str):
         runs = self.store.suite_run(key)["runs"]
         self._start({"suite": key}, lambda: self._run(runs, lambda note: self.store.update_suite_run(key, note=note)))
@@ -178,8 +201,8 @@ class Lab:
 
     def resume(self, key: str, max_cost_usd: float | None = None):
         about = self.store.run(key)
-        if about.get("suite"):
-            raise tr.ExperimentError("this run is part of a suite; continue the suite instead")
+        if about.get("suite") or about.get("learning"):
+            raise tr.ExperimentError("this run is part of something bigger; continue that instead")
         spec = about["experiment"]
         if max_cost_usd is not None:
             spec = tr.check({**spec, "max_cost_usd": max_cost_usd})
@@ -225,23 +248,27 @@ class Lab:
         for job in jobs:
             pending.put(job)
         lock, broken, notes = threading.Lock(), {}, []
+        cap, under_way = limits.get("max_trial_usd"), 0         # with a cap, a trial only starts if it can't pass the limit
 
         def work(worker: Worker):
+            nonlocal under_way
             while not self._cancel.is_set():
                 try:
                     key, model, trial = pending.get_nowait()
                 except queue.Empty:
                     return
                 with lock:
-                    if spending.over_budget():
+                    if spending.over_budget() or cap and spending.spent + spending.estimated() + (under_way + 1) * cap > limits["max_cost_usd"]:
                         notes[:] = [f"paused at the spending limit of ${limits['max_cost_usd']:g}"]
                         return
                     if model in broken:         # signed out, over the plan's limit...: more trials would fail the same
                         continue
+                    under_way += 1
                 worker.show(specs[key]["scene"])
                 row = self._trial(worker, key, specs[key], model, trial)
                 self.store.add_row(key, row)
                 with lock:
+                    under_way -= 1
                     spending.count_cost(row)
                     if row.get("error") and not self._cancel.is_set():
                         broken[model] = row["error"]
@@ -254,7 +281,7 @@ class Lab:
 
         for key, _, _ in jobs[:limits["at_once"]]:
             if not self._cancel.is_set():
-                self.workers = self.workers + [Worker(specs[key]["scene"])]
+                self.add_worker(specs[key]["scene"])
         threads = [threading.Thread(target=guarded, args=(w,), daemon=True) for w in self.workers]
         for t in threads:
             t.start()
@@ -275,6 +302,8 @@ class Lab:
         # the trial's own settings, for this process and for the MCP server a coding agent starts
         config = {k: v for k, v in self.config.items() if k != "config_path"}
         config.update(runs_dir=folder, skills_dir=os.path.join(self.store.run_dir(key), "skills"))
+        if spec.get("max_trial_usd"):
+            config["claude_code"] = {**(config.get("claude_code") or {}), "max_budget_usd": spec["max_trial_usd"]}
         path = os.path.join(folder, "config.yaml")
         with open(path, "w", encoding="utf-8") as f:
             yaml.safe_dump(config, f)
@@ -302,7 +331,8 @@ class Lab:
         with sim._lock:
             verdict = tr.judge(sim.world, spec)
         row.update(verdict, claimed=result.success, said=(result.summary or "")[:600], reason=result.reason,
-                   wall_s=round(time.monotonic() - began, 1), cost_usd=result.cost_usd, calls=result.llm_calls)
+                   wall_s=round(time.monotonic() - began, 1), cost_usd=result.cost_usd, calls=result.llm_calls,
+                   program_said=self.store.program_said(key, model, trial))
         if result.reason in ("error", "stopped"):
             row.update(ok=False, error="stopped" if result.reason == "stopped" else (result.summary or "error")[:300])
         return row

@@ -24,6 +24,7 @@ import glob
 import io
 import math
 import os
+import secrets
 import re
 import threading
 import time
@@ -255,7 +256,7 @@ class World:
 
     def change(self, change: dict):
         """Make the world differ from the ideal one, for an experiment's trial. Everything not named is as built.
-        x, y (m) and yaw (rad): where the subject is; light, motors, friction: factors on the brightness, the
+        x, y (m) and yaw (rad): where the subject is; second: the same for the second block, [x, y, yaw]; light, motors, friction: factors on the brightness, the
         motors' stiffness and their friction; stylus: [y, z], how far its tip is off centre (m); faults: what is wrong
         with the board (sophia.FAULTS), from the next place()."""
         model = self.model
@@ -273,6 +274,14 @@ class World:
             start = model.jnt_qposadr[model.body(subject["name"]).jntadr[0]]
             model.qpos0[start:start + 2] = self.moved["xyz"][:2]
             model.qpos0[start + 3:start + 7] = [math.cos(self.moved["yaw"] / 2), 0, 0, math.sin(self.moved["yaw"] / 2)]
+        self.moved_second = None
+        blocks = [o for o in self.objects if o["kind"] == "block"]
+        if len(blocks) > 1:
+            x, y, yaw = change.get("second", (0.0, 0.0, 0.0))
+            second, start = blocks[1], model.jnt_qposadr[model.body(blocks[1]["name"]).jntadr[0]]
+            self.moved_second = {**second, "yaw": second.get("yaw", 0.0) + yaw, "xyz": [second["xyz"][0] + x, second["xyz"][1] + y, second["xyz"][2]]}
+            model.qpos0[start:start + 2] = self.moved_second["xyz"][:2]
+            model.qpos0[start + 3:start + 7] = [math.cos(self.moved_second["yaw"] / 2), 0, 0, math.sin(self.moved_second["yaw"] / 2)]
         light, motors = change.get("light", 1.0), change.get("motors", 1.0)
         model.light_diffuse[:] = self._original["light_diffuse"] * light
         model.vis.headlight.ambient[:], model.vis.headlight.diffuse[:] = [v * light for v in self._headlight]
@@ -309,6 +318,15 @@ class World:
     def _finger_goal(self) -> float:
         return self._closed if self.holds_stylus else -FINGER_TRAVEL_M * (1.0 - self.gripper)
 
+    def touches_gripper(self, name: str) -> bool:
+        """Is the arm in contact with that block?"""
+        block, arm = self.model.body(name).id, self.model.body("link1").id
+        for i in range(self.data.ncon):
+            bodies = {int(self.model.geom_bodyid[g]) for g in self.data.contact[i].geom}
+            if block in bodies and any(self.model.body_rootid[b] == self.model.body_rootid[arm] for b in bodies - {block}):
+                return True
+        return False
+
     def step(self):
         goal, step = self._finger_goal(), FINGER_SPEED * TIMESTEP
         self._finger_target += min(max(goal - self._finger_target, -step), step)
@@ -339,6 +357,7 @@ class PhysicsSim(SimServer):
         self._resetting = False                 # the arm holds still and ignores the controller
         self._script = None                     # a recorded sequence that drives the arm instead (see play)
         self._load(scene)
+        self._add_console()
         if self.page:
             self._add_arm_view()
             self._add_board_status()
@@ -549,6 +568,19 @@ setInterval(async () => {
     b.log.map(([t, what]) => `${t.toFixed(1)} s  ${what}`).join('\\n');
 }, 500);
 </script>""")
+
+    def _add_console(self):
+        """What the dev board prints, for the agent's read_console. The real board needs a small server like this one."""
+        from fastapi import Header, HTTPException
+
+        @self.app.get("/console")
+        def console(lines: int = 60, authorization: str = Header("")):
+            if not secrets.compare_digest(authorization, f"Bearer {self.token}"):
+                raise HTTPException(status_code=401)
+            if self.board is None:
+                raise HTTPException(status_code=404, detail="there is no board here")
+            found = sorted((number, at, port, text) for port in ("soc", "fpga") for number, at, text in self.read_serial(port))
+            return {"lines": [{"port": port, "time": at, "text": text} for _, at, port, text in found[-max(1, lines):]]}
 
     def _add_arm_view(self):
         from fastapi.responses import StreamingResponse

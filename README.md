@@ -52,6 +52,7 @@ k1-agent run "turn the base left a little" --allow-motion
 | [agent/evals/README.md](agent/evals/README.md) | Comparing models and checking changes: probes, simulated tasks, bench incidents, the real arm |
 | [docs/skills.md](docs/skills.md) | Teaching the arm a new skill: what a skill looks like, and the steps from idea to approval |
 | [docs/benchmarking.md](docs/benchmarking.md) | Comparing models, agents and skills in the Lab by success rate and cost |
+| [docs/learning.md](docs/learning.md) | Can a model learn a task by itself? First tries, practice, tries again |
 | [docs/self-running-tests.md](docs/self-running-tests.md) | Tests that need no AI and nobody watching: the dev board, blocks, and what keeps failing |
 | [docs/roadmap.md](docs/roadmap.md) | What comes next (the validation bench layer) |
 | Package READMEs | Reference: interfaces, parameters, launch arguments |

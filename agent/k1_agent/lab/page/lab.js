@@ -13,6 +13,7 @@ const BASELINES = {taught: ["Saved poses", "no AI, free: repeats recorded moves,
 const TOOLS = {"claude-code": "Claude Code", codex: "Codex", anthropic: "API", openai: "API", gemini: "API"};
 let library = null, state = null, editing = null, shown = null, run = null, picked = null, extra = [], wasBusy = false;
 let benchRun = null;                                    // the self-running test on show
+let learning = null;                                     // the learning run on show
 let suiteForm = false, tasks = [], suiteRun = null;     // the form edits a suite, its tasks; the suite's run on show
 
 function el(tag, props = {}, ...children) {
@@ -41,7 +42,7 @@ function names(model) {
   return [name + (effort ? ` (${effort})` : ""), TOOLS[provider] || provider];
 }
 const oneName = (model) => names(model)[0];
-const taskName = (scene, target) => scene === "sophia" ? `Press ${target.toUpperCase().replace("_", " ")} on the Sophia Lake` : "Pick up the red block";
+const taskName = (scene, target) => scene === "sophia" ? `Press ${target.split("+").map((b) => b.toUpperCase().replace("_", " ")).join(", then ")} on the Sophia Lake` : target === "red_on_blue" ? "Stack the red block on the blue one" : "Pick up the red block";
 
 // ---- state ----
 
@@ -60,6 +61,7 @@ async function poll() {
     if (shown && run && run.suite && (busy && lab.suite === run.suite || wasBusy && !busy && lab.last_suite === run.suite)) await showRun(shown, true);
     if (shown && ((busy || wasBusy) && lab.run === shown || wasBusy && !busy && shown === lab.last)) await showRun(shown, true);
     if (benchRun && !$("bench-result").hidden && (busy && lab.bench === benchRun.id || wasBusy && !busy && lab.last_bench === benchRun.id)) await showBench(benchRun.id, true);
+    if (learning && !$("learning-result").hidden && (busy && lab.learning === learning.id || wasBusy && !busy && lab.last_learning === learning.id)) await showLearning(learning.id, true);
     updateRunButton();
     wasBusy = busy;
   } catch (e) {
@@ -90,11 +92,13 @@ function renderLists() {
   const runs = [...library.runs, ...library.suite_runs.map((r) => ({...r, isSuite: true}))].sort((a, b) => a.id < b.id ? 1 : -1);
   $("runs").replaceChildren(...runs.map((r) => item(r.name, `${r.started}, ${r.done === r.total ? "finished" : `${r.done} of ${r.total} trials`}`,
     r.id === onShow, () => r.isSuite ? showSuite(r.id) : showRun(r.id))));
+  $("learnings").replaceChildren(...(library.learnings || []).map((r) => item(r.name, `${r.started}, ${r.finished ? "finished" : "not finished"}`,
+    !$("learning-result").hidden && !!learning && learning.id === r.id, () => showLearning(r.id))));
   $("benches").replaceChildren(...library.benches.map((b) => item(benchName(b), `${b.started}, ${b.status}`,
     !$("bench-result").hidden && !!benchRun && benchRun.id === b.id, () => showBench(b.id))));
   if (!runs.length) $("runs").append(el("li", {className: "muted", textContent: "none yet"}));
 }
-function show(id) { for (const part of ["form", "result", "suite-result", "bench-form", "bench-result", "failures", "empty"]) $(part).hidden = part !== id; }
+function show(id) { for (const part of ["form", "result", "suite-result", "bench-form", "bench-result", "learning-form", "learning-result", "failures", "empty"]) $(part).hidden = part !== id; }
 
 // ---- designing ----
 
@@ -125,7 +129,7 @@ function updateRunButton() {
   $("trials").max = ai ? library.max_ai_trials : library.max_trials;
   $("ai-limits").hidden = $("ai-note").hidden = !ai;
   $("run").textContent = ai ? `Run (${ai * trials} AI trial${ai * trials === 1 ? "" : "s"})` : "Run";
-  $("b-run").disabled = !!state && state.lab.state !== "idle";
+  $("l-run").disabled = $("b-run").disabled = !!state && state.lab.state !== "idle";
   $("run").disabled = !models.length || suiteForm && !tasks.length || !!state && state.lab.state !== "idle";
 }
 $("form").addEventListener("input", updateRunButton);
@@ -297,13 +301,14 @@ function renderRun(news) {
   const limit = el("input", {type: "number", min: 0.01, max: 1000, step: "any", value: (spec.max_cost_usd || 5) * 2, ariaLabel: "New spending limit in US$", style: "width: 90px"});
   $("r-actions").replaceChildren(...[
     run.suite ? el("button", {textContent: "Back to the suite", onclick: () => showSuite(run.suite)}) : null,
-    unfinished && !active && !run.suite ? el("button", {className: "primary", textContent: "Continue", disabled: lab.state !== "idle", onclick: async () => {
+    run.learning ? el("button", {textContent: "Back to the learning run", onclick: () => showLearning(run.learning)}) : null,
+    unfinished && !active && !run.suite && !run.learning ? el("button", {className: "primary", textContent: "Continue", disabled: lab.state !== "idle", onclick: async () => {
       try { await act("resume", {id: run.id, ...(limited ? {max_cost_usd: +limit.value} : {})}); } catch (e) { alert(e.message); }
     }}) : null,
-    unfinished && !active && limited && !run.suite ? el("label", {className: "row"}, "with a new limit of $", limit) : null,
-    active ? null : el("button", {textContent: "Edit and run again", onclick: () => openForm({...spec})}),
+    unfinished && !active && limited && !run.suite && !run.learning ? el("label", {className: "row"}, "with a new limit of $", limit) : null,
+    active || run.learning ? null : el("button", {textContent: "Edit and run again", onclick: () => openForm({...spec})}),
     el("button", {textContent: "Export", onclick: () => download(`${spec.name} results`, run)}),
-    mine || run.suite ? null : el("button", {textContent: "Delete", onclick: async () => {
+    mine || run.suite || run.learning ? null : el("button", {textContent: "Delete", onclick: async () => {
       if (!confirm("Delete this run and its pictures?")) return;
       try { await act("delete-run", {id: run.id}); } catch (e) { return alert(e.message); }
       shown = null;
@@ -455,7 +460,7 @@ function renderLive(place, live) {
     place.append(box);
   }
   live.forEach((now, i) => {
-    const text = now.bench ? "Left: the whole arm. Right: the wrist camera, all that the test can see." : now.model ? `${place.id === "s-live" ? `${now.task}: ` : ""}${oneName(now.model)}, trial ${now.trial + 1}. Left: the whole arm. Right: what the AI sees.` : "Getting ready…";
+    const text = now.task === "practice" ? `${oneName(now.model)} is practising. Left: the whole arm. Right: what the AI sees.` : now.bench ? "Left: the whole arm. Right: the wrist camera, all that the test can see." : now.model ? `${place.id === "s-live" ? `${now.task}: ` : ""}${oneName(now.model)}, trial ${now.trial + 1}. Left: the whole arm. Right: what the AI sees.` : "Getting ready…";
     const p = place.children[i].firstChild;
     if (p.textContent !== text) p.textContent = text;
   });
@@ -537,5 +542,79 @@ $("show-failures").addEventListener("click", async () => {
   renderLists();
   scrollTo(0, 0);
 });
+
+// ---- can it learn by itself? ----
+
+$("new-learning").addEventListener("click", () => {
+  shown = null;
+  if (!$("l-task").options.length) $("l-task").replaceChildren(...Object.entries(library.learn_tasks || {}).map(([k, t]) => new Option(t.name, k)));
+  const known = state && state.models || [], checked = [...$("l-models").querySelectorAll("input:checked")].map((i) => i.value);
+  $("l-models").replaceChildren(...known.map((m) => el("label", {className: "model"}, el("input", {type: "checkbox", value: m.model, disabled: !m.ready, checked: checked.includes(m.model)}),
+    el("span", {}, names(m.model).join(" · "), el("small", {textContent: m.detail})))));
+  $("l-error").textContent = known.length ? "" : "Still checking which AIs are signed in. Press New again in a moment.";
+  show("learning-form");
+  renderLists();
+  scrollTo(0, 0);
+});
+$("l-run").addEventListener("click", async () => {
+  $("l-run").disabled = true;
+  $("l-error").textContent = "";
+  try {
+    const models = [...$("l-models").querySelectorAll("input:checked")].map((i) => i.value);
+    const {id} = await act("run-learning", {learning: {task: $("l-task").value, models, tries: +$("l-tries").value, seed: +$("l-seed").value,
+      learn_usd: +$("l-learn").value, learn_minutes: +$("l-minutes").value, max_trial_usd: +$("l-trial").value,
+      max_model_usd: +$("l-cost").value, max_cost_usd: +$("l-cost").value * Math.max(1, models.length), at_once: Math.max(1, Math.min(3, models.length))}});
+    await loadLibrary();
+    await showLearning(id);
+  } catch (e) { $("l-error").textContent = e.message; }
+  updateRunButton();
+});
+
+async function showLearning(id, again) {
+  const next = await call(`learning/${id}`);
+  if (again && ($("learning-result").hidden || learning.id !== id)) return;
+  shown = null;
+  const lab = state ? state.lab : {state: "idle"}, active = lab.state !== "idle" && lab.learning === id;
+  const news = !again || JSON.stringify(next) !== JSON.stringify(learning) || $("lr-actions").dataset.active !== String(active);
+  learning = next;
+  show("learning-result");
+  renderLive($("lr-live"), active ? lab.live : []);
+  if (!again) { renderLists(); scrollTo(0, 0); }
+  if (!news) return;
+  $("lr-actions").dataset.active = active;
+  const r = next, spec = r.spec;
+  $("lr-name").textContent = spec.name;
+  $("lr-about").textContent = `${taskName(spec.scene, spec.target)}, ${variation(spec.vary)}. Started ${r.started}. So far ${money(r.cost_usd)} of at most ${money(spec.max_cost_usd)}${spec.max_model_usd ? `, ${money(spec.max_model_usd)} per model` : ""}.`;
+  $("lr-note").textContent = active ? "" : r.finished ? "Finished." : `Not finished. ${r.note}`;
+  const limit = el("input", {type: "number", min: 0.01, max: 1000, step: "any", value: spec.max_cost_usd, ariaLabel: "Limit for everything in US$", style: "width: 90px"});
+  $("lr-actions").replaceChildren(...(active ? [] : [
+    ...(r.finished ? [] : [el("button", {className: "primary", textContent: "Continue", onclick: async () => {
+      try { await act("resume-learning", {id, max_cost_usd: +limit.value}); } catch (e) { alert(e.message); }
+    }}), el("label", {className: "row"}, "with a limit of $", limit)]),
+    el("button", {textContent: "Export", onclick: () => download(`${spec.name} learning`, r)}),
+    el("button", {textContent: "Delete", onclick: async () => {
+      if (!confirm("Delete this learning run, its pictures and the skills it wrote?")) return;
+      try { await act("delete-learning", {id}); } catch (e) { return alert(e.message); }
+      learning = null;
+      show("empty");
+      await loadLibrary();
+    }})]));
+  const tries = (line, run) => !line || !line.trials ? "–" : el("button", {className: "link", textContent: `${line.ok} of ${line.trials}`, title: "See every try", onclick: () => showRun(run)});
+  const each = (line) => line && line.trials && line.cost_usd != null ? money(line.cost_usd / line.trials) : "–";
+  const falsely = (n, of) => of && !Number.isNaN(n) ? `${n} of ${of}` : "–";
+  $("lr-table").replaceChildren(el("thead", {}, el("tr", {}, ...["Model", "First tries", "Practice", "Tries again", "Cost per try, before", "after", "AI said done, but wasn't", "Its program alone, no AI"].map((t) => el("th", {scope: "col", textContent: t})))),
+    el("tbody", {}, ...r.models.map((m) => {
+      const p = m.practice, layouts = p && p.layouts ? p.layouts.length : 0;
+      return el("tr", {}, el("th", {scope: "row", textContent: oneName(m.model)}), el("td", {}, tries(m.first, r.first)),
+        el("td", {}, !p ? "–" : p.outcome === "not needed" ? "not needed" : el("button", {className: "link", textContent: p.error ? "broke off" : p.outcome, title: p.error || "See the whole session", onclick: () => showRun(r.practice)}),
+          layouts ? el("small", {textContent: ` ${money(p.cost_usd)}, ${Math.round(p.wall_s / 60)} min, ${layouts} layouts, done on ${p.layouts.filter((l) => l.ok).length}`}) : null),
+        el("td", {}, tries(m.again, m.again_run)), el("td", {textContent: each(m.first)}), el("td", {textContent: each(m.again)}),
+        el("td", {textContent: falsely(m.first.false_successes + (m.again ? m.again.false_successes : 0), m.first.trials + (m.again ? m.again.trials : 0))}),
+        el("td", {}, m.alone ? `${m.alone.ok} of ${m.alone.trials}` : "–", m.alone ? el("small", {textContent: ` said done, but wasn't: ${m.alone.false_successes}`}) : null));
+    })));
+  $("lr-skills").replaceChildren(...r.models.flatMap((m) => m.skills.map((s) => el("details", {}, el("summary", {textContent: `${oneName(m.model)}: ${s.name}${s.program ? " (with a program)" : ""}`}),
+    el("pre", {textContent: s.note || ""}), s.program ? el("pre", {textContent: s.program}) : null))));
+  if (!$("lr-skills").children.length) $("lr-skills").append(el("p", {className: "muted", textContent: "Nothing yet."}));
+}
 
 loadLibrary().then(poll);

@@ -113,3 +113,13 @@ def test_skills_run_replays_without_a_model(k1, live_server, tmp_path, monkeypat
     assert "nudge-base: 2/2 runs passed" in capsys.readouterr().out
     assert main(base + ["run", "nudge-base"]) == 1          # no --allow-motion: refused, so it fails
     assert main(base + ["run", "missing"]) == 1
+
+
+def test_the_console_is_offered_only_where_a_board_has_one(k1, monkeypatch):
+    without = ArmToolbox(Primitives(k1), None)              # k1_web itself has none
+    assert "read_console" not in without.available() and "read_console" not in without.program_api()
+    assert without.prims.read_console()["error"] == "unavailable"
+    monkeypatch.setattr(k1, "console", lambda lines=60: [{"port": "soc", "time": 1.0, "text": "alive 1"}][:lines])
+    box = ArmToolbox(Primitives(k1), None)
+    assert "read_console" in box.available()
+    assert box.run_program("def run(k1): return [k1.read_console(5)['lines'][0]['text'], k1.read_console(0)['error']]").returned == ["alive 1", "bad_arguments"]

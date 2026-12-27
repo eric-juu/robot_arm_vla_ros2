@@ -22,6 +22,8 @@
       <ul id="suites"></ul>
       <h2>Runs</h2>
       <ul id="runs"></ul>
+      <div class="head"><h2>Can it learn by itself?</h2><button id="new-learning">New</button></div>
+      <ul id="learnings"></ul>
       <h2>Tests that run by themselves</h2>
       <div class="row"><button id="new-bench">New test</button><button id="show-failures">What keeps failing</button></div>
       <ul id="benches"></ul>
@@ -102,6 +104,42 @@
       <h3>Task by task</h3>
       <p class="muted">Trials that worked, and the cost per success. Click a task to see every trial.</p>
       <div class="scroll"><table id="s-tasks" class="compare"></table></div>
+    </section>
+
+    <section id="learning-form" class="card" hidden>
+      <h2>Can it learn by itself?</h2>
+      <p>Each model gets a task and no help from us: none of our skills, only the arm's tools and the saved poses.</p>
+      <ol>
+        <li><strong>First tries.</strong> A fresh AI each time.</li>
+        <li><strong>Practice.</strong> One AI may try, start again, ask what really happened, and write its own skill, which has to check its own result. It practises on other layouts than the ones that count.</li>
+        <li><strong>Tries again.</strong> A fresh AI each time, on the layouts of step 1, with only the skill its own model wrote.</li>
+        <li><strong>Its program alone.</strong> If it wrote a program, that also runs by itself on 20 new layouts. No AI, no costs.</li>
+      </ol>
+      <div class="fields">
+        <label class="field">Task <select id="l-task"></select></label>
+        <label class="field">Tries before and after <input id="l-tries" type="number" min="1" max="20" value="5"></label>
+        <label class="field">Most a try may cost (US$) <input id="l-trial" type="number" min="0.1" max="100" step="any" value="1"></label>
+        <label class="field">Seed of the tries <input id="l-seed" type="number" min="100" max="1000000" value="201" title="100 or higher: lower seeds are for practice"></label>
+        <label class="field">Most practice may cost (US$) <input id="l-learn" type="number" min="0.5" max="100" step="any" value="8"></label>
+        <label class="field">Practice time (minutes) <input id="l-minutes" type="number" min="1" max="240" value="60"></label>
+        <label class="field">Limit per model, for everything (US$) <input id="l-cost" type="number" min="0.5" max="1000" step="any" value="15"></label>
+      </div>
+      <h3>Models</h3>
+      <div id="l-models" class="models"></div>
+      <p class="muted">With a subscription this uses up your plan's limits instead of dollars. Practice gets what the tries leave of a model's limit.</p>
+      <p id="l-error" class="error" role="alert"></p>
+      <button class="primary" id="l-run">Start</button>
+    </section>
+
+    <section id="learning-result" class="card" hidden>
+      <h2 id="lr-name"></h2>
+      <p id="lr-about" class="muted"></p>
+      <p id="lr-note" role="status"></p>
+      <div class="row" id="lr-actions"></div>
+      <div id="lr-live" class="live"></div>
+      <div class="scroll"><table id="lr-table" class="compare"></table></div>
+      <h3>What they wrote</h3>
+      <div id="lr-skills"></div>
     </section>
 
     <section id="bench-form" class="card" hidden>
