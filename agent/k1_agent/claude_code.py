@@ -191,12 +191,16 @@ class ClaudeCodeRunner:
             return event.get("result") or ""
         return None
 
+    def working_dir(self) -> str:
+        return self.trace.dir       # not here: it would load this project's memory
+
     def run(self, task: str, mode: str = "tools") -> RunResult:
         self.outcome = None
         self.trace.log("task", task=task, mode=mode, provider=self.name, model=self.model)
         proc = subprocess.Popen(self.command_line(task, mode), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                                env=self.environment(), cwd=self.trace.dir)     # not here: it would load this project's memory
+                                env=self.environment(), cwd=self.working_dir())
+        self.proc = proc
         ended = []          # why the watcher ended the session: "stopped" or "timeout"
 
         def watch():

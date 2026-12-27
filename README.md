@@ -3,7 +3,7 @@
 Software for the Unitree K1 arm (an NXROBO Sagittarius: 6 joints, a gripper and a wrist camera), as a ROS 2 workspace plus an AI agent. The goal is a robotic hand for post-silicon validation benches: pressing buttons on dev boards, reading LEDs and displays, and triaging failed tests.
 
 ```
-LLM (API models, or Claude Code / Codex through MCP)
+LLM (API models, or Claude Code / Codex / Antigravity through MCP)
  └─ agent/            k1-agent: tools, traces, skills, `k1-agent eval`
      └─ WebSocket ──  ros2/k1_web          web page + the safety layer every motion goes through
                       │                    (limits, speed cap, deadman, agent policy) + ROS actions

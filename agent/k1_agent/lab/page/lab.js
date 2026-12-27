@@ -10,7 +10,7 @@ const VARY = {      // setting -> [label, unit shown, what the page's number is 
   stylus_mm: ["Stylus off center", "mm", 1, 0.1],
 };
 const BASELINES = {taught: ["Saved poses", "no AI, free: repeats recorded moves, blind"], exact: ["Perfect sight", "no AI, free: the best that seeing could do"]};
-const TOOLS = {"claude-code": "Claude Code", codex: "Codex", anthropic: "API", openai: "API", gemini: "API"};
+const TOOLS = {"claude-code": "Claude Code", codex: "Codex", antigravity: "Antigravity", anthropic: "API", openai: "API", gemini: "API"};
 let library = null, state = null, editing = null, shown = null, run = null, picked = null, extra = [], wasBusy = false;
 let benchRun = null;                                    // the self-running test on show
 let job = null;                                          // the job on show
@@ -39,7 +39,8 @@ function names(model) {
   if (BASELINES[model]) return [BASELINES[model][0], "no AI"];
   const [, provider, id, effort] = model.match(/^([^:]+):([^@]+)@?(.*)$/);
   const claude = id.match(/^claude-([a-z]+)-(\d+)-(\d+)/);
-  const name = claude ? `${claude[1][0].toUpperCase()}${claude[1].slice(1)} ${claude[2]}.${claude[3]}` : id;
+  const name = claude ? `${claude[1][0].toUpperCase()}${claude[1].slice(1)} ${claude[2]}.${claude[3]}` :
+    /^gemini-/.test(id) ? id.split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ") : id;
   return [name + (effort ? ` (${effort})` : ""), TOOLS[provider] || provider];
 }
 const oneName = (model) => names(model)[0];
@@ -139,8 +140,8 @@ function updateRunButton() {
 $("form").addEventListener("input", updateRunButton);
 $("add").addEventListener("click", () => {
   const model = $("other").value.trim();
-  if (!/^(claude-code|codex|anthropic|openai|gemini):[A-Za-z0-9][\w./@-]*$/.test(model)) {
-    $("form-error").textContent = "Write it as provider:model, for example claude-code:sonnet. Providers: claude-code, codex, anthropic, openai, gemini.";
+  if (!/^(claude-code|codex|antigravity|anthropic|openai|gemini):[A-Za-z0-9][\w./@-]*$/.test(model)) {
+    $("form-error").textContent = "Write it as provider:model, for example claude-code:sonnet. Providers: claude-code, codex, antigravity, anthropic, openai, gemini.";
     return;
   }
   $("form-error").textContent = "";

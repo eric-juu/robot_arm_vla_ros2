@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 import sys
 import textwrap
 import threading
@@ -9,6 +11,8 @@ from websockets.sync.client import connect
 
 from k1_agent.claude_code import ClaudeCodeRunner
 from k1_agent.client import K1Client
+from k1_agent import antigravity_gate
+from k1_agent.antigravity import AntigravityError, AntigravityRunner
 from k1_agent.codex import CodexRunner
 from k1_agent.pricing import Pricing
 from k1_agent.primitives import Primitives
@@ -313,3 +317,89 @@ def test_codex_runner_ends_on_stop(live_server, tmp_path, monkeypatch):
         result = runner.run("sleep forever")
         assert result.reason == "stopped" and time.monotonic() - start < 10
     page.ws.close()
+
+
+FAKE_AGY = textwrap.dedent("""
+    import json, os, sys, time
+    folder = os.path.join(os.getcwd(), ".agents")
+    read = lambda *path: open(os.path.join(folder, *path), encoding="utf-8").read()
+    with open(os.environ["FAKE_AGY_LOG"], "w") as f:
+        json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(), "key": os.environ.get("GEMINI_API_KEY"), "agent": read("agents", "k1.md"),
+                   "servers": json.loads(read("mcp_config.json")), "hooks": json.loads(read("hooks.json"))}, f)
+    def step(kind, state="DONE", **more):
+        print(json.dumps({"event": "step_update", "step_update": {"state": state, "step_type": kind, **more}}), flush=True)
+    usage = {"input_tokens": 2000, "cache_read_tokens": 1000, "output_tokens": 100, "thinking_tokens": 20}
+    print(json.dumps({"event": "init", "init": {"model": "gemini-test-low"}}), flush=True)
+    step("agent_response", "ACTIVE", text_delta="Looking ")
+    step("agent_response", text_delta="first.", usage=usage)
+    step("tool", "ACTIVE", tool_name="mcp_k1_observe", tool_info={"name": "mcp_k1_observe"})
+    step("tool", tool_name="mcp_k1_observe", tool_info={"name": "mcp_k1_observe", "output": "..."})
+    step("tool", tool_name="read_file", tool_info={"name": "read_file", "parameters": {"Path": "/x/media_0.jpg"}})
+    step("agent_response", usage=usage)
+    if "spend" in " ".join(sys.argv):
+        time.sleep(60)
+    step("tool", tool_name="mcp_k1_done", tool_info={"name": "mcp_k1_done", "parameters": {"success": True, "summary": "turned"}})
+    print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "The base is turned."}}), flush=True)
+""")
+
+
+def make_agy_runner(live_server, tmp_path, k1, monkeypatch, **options):
+    script = tmp_path / "fake_agy.py"
+    script.write_text(FAKE_AGY)
+    monkeypatch.setenv("FAKE_AGY_LOG", str(tmp_path / "agy.json"))
+    monkeypatch.setenv("GEMINI_API_KEY", "should-not-be-passed")
+    pricing = Pricing({"gemini-test": {"input": 10.0, "output": 50.0, "cache_read": 1.0, "cache_write": 0.0}})
+    return AntigravityRunner(k1, Trace(live_server["runs"], "agy"), live_server["url"], None, ["--allow-motion", "--max-steps", "5"],
+                             command=[sys.executable, str(script)], pricing=pricing, **{"model": "gemini-test", "effort": "low", **options})
+
+
+def test_antigravity_runner(live_server, tmp_path, monkeypatch):
+    with K1Client(live_server["url"], live_server["token"]) as k1:
+        runner = make_agy_runner(live_server, tmp_path, k1, monkeypatch, max_budget_usd=1)
+        result = runner.run("turn the base left")
+        assert (result.success, result.reason, result.summary, result.llm_calls) == (True, "done", "turned", 2)
+        assert result.cost_usd == pytest.approx(2 * (2000 * 10 + 1000 * 1 + 100 * 50) / 1e6)
+        seen = json.loads((tmp_path / "agy.json").read_text())
+        argv, server = seen["argv"], seen["servers"]["mcpServers"]["k1"]
+        assert argv[argv.index("--model") + 1] == "gemini-test-low" and argv[argv.index("--agent") + 1] == "k1"
+        assert "--dangerously-skip-permissions" not in argv and seen["key"] is None
+        assert json.loads(argv[argv.index("--settings") + 1])["useG1Credits"] is False
+        assert "excludeDefaultComponents: true" in seen["agent"] and "done(success, summary)" in seen["agent"]
+        assert server["args"][-4:] == ["--web-operator", "--allow-motion", "--max-steps", "5"] and server["tools"]["done"]["eager"]
+        assert seen["hooks"]["k1-gate"]["PreToolUse"][0]["matcher"] == "*"
+        assert not os.path.exists(seen["cwd"])      # its folder, with the page's token in it, is gone
+        entries = [json.loads(line) for line in open(runner.trace.path)]
+        assert [e["text"] for e in entries if e["kind"] == "llm"] == ["Looking first."]
+        assert [e["name"] for e in entries if e["kind"] == "tool_call"] == ["observe", "done"]
+        assert [e["name"] for e in entries if e["kind"] == "antigravity_tool"] == ["read_file"]
+
+
+def test_antigravity_ends_at_its_spending_limit(live_server, tmp_path, monkeypatch):
+    with K1Client(live_server["url"], live_server["token"]) as k1:
+        start = time.monotonic()
+        result = make_agy_runner(live_server, tmp_path, k1, monkeypatch, max_budget_usd=0.05).run("spend a lot")
+        assert (result.success, result.reason) == (False, "budget") and time.monotonic() - start < 20
+        assert result.cost_usd == pytest.approx(0.052)
+        with pytest.raises(AntigravityError, match="no price"):
+            make_agy_runner(live_server, tmp_path, k1, monkeypatch, model="unknown", max_budget_usd=1)
+
+
+def test_antigravity_gate(tmp_path):
+    own, other = tmp_path / "brain" / "a", tmp_path / "brain" / "b"
+    pictures = own / ".system_generated" / "steps"
+    (pictures / "2").mkdir(parents=True)
+    (pictures / "2" / "media_1.jpg").symlink_to(tmp_path / "secret.jpg")
+
+    def allowed(name, **args):
+        event = {"toolCall": {"name": name, "args": args}, "artifactDirectoryPath": str(own)}
+        out = subprocess.run([sys.executable, "-I", antigravity_gate.__file__], input=json.dumps(event), capture_output=True, text=True)
+        return out.returncode == 0 and json.loads(out.stdout)["decision"] == "auto_approve"
+
+    assert allowed("mcp_k1_observe") and allowed("read_file", Path=str(pictures / "2" / "media_0.jpg"))
+    assert allowed("read_file", Path=f"file://{pictures}/2/media_0.jpg")
+    for path in (other / ".system_generated" / "steps" / "2" / "media_0.jpg", pictures / ".." / "logs" / "transcript.jsonl",
+                 pictures / "2" / "media_1.jpg", pictures / "2" / "output.txt", "/etc/passwd", "relative.jpg", ""):
+        assert not allowed("read_file", Path=str(path)), path
+    assert not any(allowed(name) for name in ("run_command", "write_file", "mcp_other_tool", "call_mcp_tool", "manage_task", ""))
+    broken = subprocess.run([sys.executable, "-I", antigravity_gate.__file__], input="not json", capture_output=True, text=True)
+    assert broken.returncode == 0 and json.loads(broken.stdout)["decision"] == "deny"

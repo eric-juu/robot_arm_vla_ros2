@@ -2,7 +2,7 @@
 
 url: http://127.0.0.1:8080      # k1_web; or the https://….trycloudflare.com link to run the agent elsewhere
 
-provider: claude-code             # anthropic | openai | gemini | claude-code | codex
+provider: claude-code             # anthropic | openai | gemini | claude-code | codex | antigravity
 models:
   anthropic: claude-opus-5-5
   openai: gpt-5.5
@@ -20,6 +20,9 @@ lab_models:
   - claude-code:claude-haiku-5-5
   - codex:gpt-6-astra
   - codex:gpt-6.1-sol
+  - antigravity:gemini-4-neon@high
+  - antigravity:gemini-helium@high
+  - antigravity:claude-opus-5-5@high
   - anthropic:claude-opus-5-5
   - openai:gpt-5.5
   - gemini:gemini-4-argon
@@ -39,6 +42,15 @@ codex:
   model: null                   # e.g. gpt-6-astra; null = Codex's default
   use_api_key: false            # false: ignore OPENAI_API_KEY so the signed-in ChatGPT account is used
   timeout: 900                  # seconds per task
+
+# provider antigravity: Google's Antigravity CLI is the agent, signed in with a Google account (`agy login`), no API key.
+# Models: `agy models`, written as model@effort (gemini-4-neon@high). Google may review what is sent.
+antigravity:
+  command: agy                  # the Antigravity CLI
+  model: null                   # e.g. gemini-4-neon-high; null = Antigravity's default
+  use_api_key: false            # false: ignore GEMINI_API_KEY so the signed-in account's quota is used
+  max_budget_usd: null          # per task, at the prices in pricing.yaml
+  timeout: 3600                 # seconds per task; more than the others, since every picture takes it an extra step
 
 mode: tools                     # tools (one primitive per step, sees every frame) | code (writes a program)
 max_turns: 40                   # model turns per run in tools mode

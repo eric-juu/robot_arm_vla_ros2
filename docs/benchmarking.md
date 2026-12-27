@@ -122,9 +122,9 @@ Report the cost of *making* a skill separately: you pay that once.
 
 ### Comparing agents
 
-An agent is the program around the model, such as Claude Code or Codex. In the Lab they're simply different models in the list: `claude-code:claude-opus-5-6`, `codex:gpt-6-astra`, or `anthropic:…` for our own loop. They get the same tasks, arm tools, skills and layouts.
+An agent is the program around the model, such as Claude Code, Codex or Antigravity. In the Lab they're simply different models in the list: `claude-code:claude-opus-5-6`, `codex:gpt-6-astra`, `antigravity:gemini-4-neon@high`, or `anthropic:…` for our own loop. They get the same tasks, arm tools, skills and layouts.
 
-Claude Code and Codex normally run different models, so such a result is about *the agent and its model together*. To compare only the agents, use one model in both, such as `claude-code:claude-opus-5-5` and `anthropic:claude-opus-5-5`.
+Claude Code and Codex normally run different models, so such a result is about *the agent and its model together*. To compare only the agents, use one model in both, such as `claude-code:claude-opus-5-5`, `antigravity:claude-opus-5-5@high` and `anthropic:claude-opus-5-5`. Antigravity needs one more model call for every picture, which counts in its cost and time.
 
 ## What it can't tell you
 

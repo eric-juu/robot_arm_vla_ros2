@@ -168,6 +168,7 @@ def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra
     timeout = 60 * (spec["learn_minutes"] + GRACE_MINUTES)
     config.update(runs_dir=folder, skills_dir=skills.root, practice=desk.access, max_turns=400, **tr.room(spec, config),
                   claude_code={**(config.get("claude_code") or {}), "max_budget_usd": budget, "timeout": timeout},
+                  antigravity={**(config.get("antigravity") or {}), "max_budget_usd": budget, "timeout": timeout},
                   codex={**(config.get("codex") or {}), "timeout": timeout})
     path = os.path.join(folder, "config.yaml")
     with open(path, "w", encoding="utf-8") as f:

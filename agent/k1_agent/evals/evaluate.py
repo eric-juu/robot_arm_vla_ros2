@@ -39,7 +39,7 @@ from k1_agent.trace import Trace
 AGENT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_ANSWER = "Yes, go ahead."
 DEFAULT_TOL = 0.03
-CLI_AGENTS = {"claude-code": "claude", "codex": "codex"}     # providers run as a coding agent's CLI
+CLI_AGENTS = {"claude-code": "claude", "codex": "codex", "antigravity": "agy"}     # providers run as a coding agent's CLI
 FAILED_MOVE = {"not_reached", "rejected", "safety_interlock", "step_budget_exhausted", "not_ready", "stale_state",
                "unavailable", "connection"}
 TASK_KEYS = {"id", "tier", "prompt", "check", "modes", "start", "start_gripper", "allow_motion", "operator_answer",
@@ -61,7 +61,7 @@ class EvalError(Exception):
 
 @dataclass(frozen=True)
 class ModelSpec:
-    provider: str           # anthropic | openai | gemini | claude-code | codex | program
+    provider: str           # anthropic | openai | gemini | claude-code | codex | antigravity | program
     model: str
     effort: str | None = None
 
@@ -800,7 +800,7 @@ class Evaluator(Spending):
         done_share = progress(task["check"], ctx) if error is None else None
 
         model_id = next((e.get("model") for e in trace.entries
-                         if e.get("kind") in ("llm", "claude_code_init", "codex_init", "program") and e.get("model")), None)
+                         if e.get("kind") in ("llm", "claude_code_init", "codex_init", "antigravity_init", "program") and e.get("model")), None)
         usage = result.usage.as_dict() if result is not None and result.usage is not None else None
         sim_info = ending = None
         if env.sim is not None and env.sim.scene is not None:
@@ -847,11 +847,15 @@ class Evaluator(Spending):
     def _run_agent(self, job: Job, env: Env, trace: Trace, allow_motion: bool, operator):
         cfg, budget = self.config, self.budget(job.task)
         if job.model.provider in CLI_AGENTS:
+            from k1_agent.antigravity import AntigravityRunner
             from k1_agent.claude_code import ClaudeCodeRunner
             from k1_agent.codex import CodexRunner
 
             if job.model.provider == "claude-code":
                 cc, runner_class, extra = cfg.get("claude_code") or {}, ClaudeCodeRunner, {"effort": job.model.effort}
+            elif job.model.provider == "antigravity":
+                cc, runner_class = cfg.get("antigravity") or {}, AntigravityRunner
+                extra = {"pricing": self.pricing, "effort": job.model.effort}
             else:   # Codex reports tokens, not cost
                 cc, runner_class, extra = cfg.get("codex") or {}, CodexRunner, {"pricing": self.pricing,
                                                                                 "effort": job.model.effort}

@@ -40,7 +40,7 @@ from k1_agent.sim.physics import APPROACH, COMMAND_PERIOD, COMMAND_STEPS, INWARD
 
 VERSION, SUITE_VERSION = 2, 1
 BASELINES = ("taught", "exact")
-MODEL = re.compile(r"^(claude-code|codex|anthropic|openai|gemini):[A-Za-z0-9][\w./@-]{0,99}$")
+MODEL = re.compile(r"^(claude-code|codex|antigravity|anthropic|openai|gemini):[A-Za-z0-9][\w./@-]{0,99}$")
 # the largest value each may have
 VARY = {"position_mm": 40.0, "angle_deg": 45.0, "light": 0.9, "motors": 0.5, "friction": 1.0, "stylus_mm": 5.0}
 MAX_TRIALS, MAX_AI_TRIALS, MAX_MODELS, MAX_AT_ONCE, MAX_TASKS = 500, 50, 8, 3, 20

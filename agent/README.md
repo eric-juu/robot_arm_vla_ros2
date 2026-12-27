@@ -7,7 +7,7 @@ An AI agent for the K1. It drives the arm through the same k1_web API as the web
 - **Two profiles:** `teach` (free joint motion) and `operate` (taught poses, the gripper and approved code skills only).
 - **Traces:** every call, with the arm state before and after and a camera frame, in `~/.k1_agent/runs/<time>-<task>/`.
 - **A skill library** (`skills/`): notes on what works on this arm, and *code skills* (a `.py` program next to the note) that replay a tested routine without improvising. Drafts wait in `skills/pending/` for a person's approval.
-- **Pluggable models:** Claude, OpenAI or Gemini through their APIs, or Claude Code / Codex signed in with a subscription.
+- **Pluggable models:** Claude, OpenAI or Gemini through their APIs, or Claude Code / Codex / Antigravity signed in with a subscription.
 - **Evaluation** (`k1-agent eval`): see [evals/README.md](evals/README.md).
 
 No GPU or ROS is needed where the agent runs: the model runs in the provider's cloud.
@@ -33,7 +33,7 @@ k1-agent sim                # needs .[all,sim,physics]
 Open the printed link and sign in with `sim`. It is the real control page driving a simulated arm:
 
 - **Scene** switches between the blocks, our Sophia Lake board and an empty table.
-- **Agent** takes a task in plain words for any AI that is signed in on this computer (`k1-agent login` for Claude Code, `codex login` for Codex, or an API key in the environment). The models offered are `lab_models` in `config.yaml`.
+- **Agent** takes a task in plain words for any AI that is signed in on this computer (`k1-agent login` for Claude Code, `codex login` for Codex, `agy login` for Antigravity, or an API key in the environment). The models offered are `lab_models` in `config.yaml`.
 
 To compare models or repeat a task many times, use [the Lab](#the-lab-comparing-models).
 
@@ -103,15 +103,18 @@ To run the agent on another machine, add `--url https://<link>.trycloudflare.com
 | Anthropic, OpenAI, Gemini APIs | `anthropic`, `openai`, `gemini`; a bare model id picks the provider from its name | the API key | the key in the environment |
 | Claude Code | `claude-code` / `claude-code:<model>` | the signed-in Claude account | install Claude Code, `k1-agent login` (headless: `claude setup-token`, then `CLAUDE_CODE_OAUTH_TOKEN`) |
 | Codex | `codex` / `codex:<model>` | the signed-in ChatGPT account | install Codex and `codex-code-mode-host` next to it, `codex login` (`--device-auth` without a browser) |
+| Antigravity | `antigravity` / `antigravity:<model>` | the quota of the signed-in Google account | install Antigravity's CLI, `agy login`; `agy models` lists the models |
 
-`<model>@<effort>` sets a reasoning effort (API models, Claude Code and Codex). Model ids and the default for each provider are in `config.yaml`; prices in `pricing.yaml`.
+`<model>@<effort>` sets a reasoning effort (API models, Claude Code, Codex and Antigravity). Model ids and the default for each provider are in `config.yaml`; prices in `pricing.yaml`.
 
-Claude Code and Codex run headless, one session per task, and are locked down the same way:
-- their only tools are the k1 MCP tools (Claude Code: `--tools ""`; Codex has no such switch, so its own tools are turned off one by one and the rest is fenced into a read-only sandbox; recheck `k1_agent/codex.py` after upgrading Codex);
+Claude Code, Codex and Antigravity run headless, one session per task, and are locked down the same way:
+- their only tools are the k1 MCP tools (Claude Code: `--tools ""`; Codex has no such switch, so its own tools are turned off one by one and the rest is fenced into a read-only sandbox; recheck `k1_agent/codex.py` after upgrading Codex; Antigravity: an agent without its built-in tools, and `antigravity_gate.py` refuses every call except the k1 tools and opening their pictures);
 - the MCP server they start runs with this run's `--allow-motion`, `--allow-enable`, `--max-steps` and `--profile`;
 - their system prompt is AGENTS.md, and they finish with the `done` tool (a session that ends without it counts as a failure);
 - questions go to the web page, and STOP on the page ends the session;
-- the provider's API key is removed from their environment so the subscription pays (`use_api_key: true` in `config.yaml` bills the key instead). Codex reports tokens, not cost, so its cost is estimated from `pricing.yaml`.
+- the provider's API key is removed from their environment so the subscription pays (`use_api_key: true` in `config.yaml` bills the key instead). Codex reports tokens, not cost, so its cost is estimated from `pricing.yaml`. The same goes for Antigravity, whose session is ended when it passes the spending limit.
+
+Antigravity hands the model a picture as a file that it has to open, so each look costs it one more model call. Google may review what is sent, and its Claude models need data sharing to be on.
 
 ## Profiles and code skills
 

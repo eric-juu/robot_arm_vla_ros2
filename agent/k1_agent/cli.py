@@ -14,8 +14,8 @@ k1-agent command line.
                                                        evaluate models (see evals/README.md)
 
 The k1_web token comes from K1_WEB_TOKEN (or K1_WEB_ADMIN_PASSWORD); API keys from ANTHROPIC_API_KEY,
-OPENAI_API_KEY or GEMINI_API_KEY. The claude-code and codex providers need no key: they use the account
-Claude Code (`k1-agent login`) or Codex (`codex login`) is signed in with.
+OPENAI_API_KEY or GEMINI_API_KEY. The claude-code, codex and antigravity providers need no key: they use the
+account Claude Code (`k1-agent login`), Codex (`codex login`) or Antigravity (`agy login`) is signed in with.
 """
 import argparse
 import json
@@ -62,7 +62,7 @@ def add_safety_args(p: argparse.ArgumentParser):
 
 
 def add_provider_args(p: argparse.ArgumentParser):
-    p.add_argument("--provider", choices=["anthropic", "openai", "gemini", "claude-code", "codex"])
+    p.add_argument("--provider", choices=["anthropic", "openai", "gemini", "claude-code", "codex", "antigravity"])
     p.add_argument("--model")
 
 
@@ -204,7 +204,7 @@ def build_task_runner(config, args, client, log=print, spec=None):
     effort = spec.effort if spec else None
     profile = args.profile or config["profile"]
 
-    if provider_name in ("claude-code", "codex"):      # a coding agent's CLI, signed in to its own account
+    if provider_name in ("claude-code", "codex", "antigravity"):      # a coding agent's CLI, signed in to its own account
         if provider_name == "claude-code":
             from k1_agent.claude_code import ClaudeCodeRunner as Runner, login_status
 
@@ -212,6 +212,14 @@ def build_task_runner(config, args, client, log=print, spec=None):
             command = cc.get("command") or "claude"
             extra["max_budget_usd"] = cc.get("max_budget_usd")
             error, sign_in = ClaudeCodeError, "`k1-agent login`"
+        elif provider_name == "antigravity":
+            from k1_agent.antigravity import AntigravityError, AntigravityRunner as Runner, login_status
+            from k1_agent.pricing import Pricing
+
+            cc, label = config.get("antigravity") or {}, "Antigravity"
+            command = cc.get("command") or "agy"
+            extra = {"pricing": Pricing.load(), "max_budget_usd": cc.get("max_budget_usd")}    # it reports tokens, not cost
+            error, sign_in = AntigravityError, "`agy login`"
         else:
             from k1_agent.codex import CodexError, CodexRunner as Runner, login_status
             from k1_agent.pricing import Pricing
@@ -279,9 +287,9 @@ def cmd_run(config, args):
         run_task, info = build_task_runner(config, args, client)
         if not args.allow_motion:
             print("note: --allow-motion not given, so every motion will be refused (dry run)")
-        if info["provider"] in ("claude-code", "codex"):
-            print(f"note: {'Claude Code' if info['provider'] == 'claude-code' else 'Codex'}'s questions appear on "
-                  "the web page")
+        label = {"claude-code": "Claude Code", "codex": "Codex", "antigravity": "Antigravity"}.get(info["provider"])
+        if label:
+            print(f"note: {label}'s questions appear on the web page")
         result = run_task(args.task, args.mode or config["mode"], ConsoleOperator())
         print(f"\n{'SUCCESS' if result.success else 'FAILED'} ({result.reason}): {result.summary}")
         if result.cost_usd is not None:
