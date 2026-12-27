@@ -46,6 +46,7 @@ k1-agent run "turn the base left a little" --allow-motion
 
 | Doc | For |
 |---|---|
+| [docs/architecture.md](docs/architecture.md) | The autonomous lab bench as a whole: jobs that go from an instruction to a finished task, learning on the way, and what is missing |
 | [docs/setup.md](docs/setup.md) | Installing, updating, the first run on the real arm, remote access, troubleshooting |
 | [docs/safety.md](docs/safety.md) | Every safety layer in one place: what stops the arm, and what each one covers |
 | [agent/README.md](agent/README.md) | Running the agent, from the terminal, the web page, Claude Code or Codex |

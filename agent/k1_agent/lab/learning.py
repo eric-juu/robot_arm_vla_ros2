@@ -116,6 +116,117 @@ def tries_of(spec: dict, name: str, models: list[str], max_cost_usd: float) -> d
                      "max_cost_usd": max(0.01, max_cost_usd)})
 
 
+def newest_program(folder: str, names: list[str]) -> str | None:
+    """Of these skills in `folder`, the one whose program was saved last."""
+    programs = [n for n in names if os.path.isfile(os.path.join(folder, n + ".py"))]
+    return max(programs, key=lambda n: os.path.getmtime(os.path.join(folder, n + ".py")), default=None)
+
+
+def on_workers(lab, scene: str, count: int, work) -> str:
+    """Do `work(worker)` on several simulators side by side. Returns what broke, or ""."""
+    broken = []
+
+    def guarded(worker):
+        try:
+            work(worker)
+        except Exception as e:
+            broken.append(f"{type(e).__name__}: {e}"[:300])
+
+    try:
+        for _ in range(count):
+            lab.add_worker(scene)
+        threads = [threading.Thread(target=guarded, args=(w,), daemon=True) for w in lab.workers]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        lab.close_workers()
+    return "; ".join(broken)
+
+
+def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra: str = "", known: str | None = None) -> dict:
+    """One practice session, as trial 0 of `run`; returns its row. `extra` is added to what the AI is told, and the skills
+    in the folder `known` are there for it to read."""
+    from k1_agent.cli import build_task_runner, make_toolbox
+    from k1_agent.evals.evaluate import parse_model
+    from k1_agent.prompts import api_doc
+
+    folder = lab.store.trial_dir(run, model, 0)
+    shutil.rmtree(folder, ignore_errors=True)               # a session that broke off
+    skills = SkillLibrary(os.path.join(folder, "skills"))
+    if known:
+        shutil.copytree(known, skills.root)
+    else:
+        os.makedirs(skills.root)
+    desk = PracticeDesk(worker.sim, {"seed": spec["practice_seed"], "vary": spec["vary"], "target": spec["target"], "scene": spec["scene"]},
+                        spec["learn_minutes"])
+    worker.now = {"run": run, "task": "practice", "model": model, "trial": 0}
+    config = {k: v for k, v in lab.config.items() if k != "config_path"}
+    timeout = 60 * (spec["learn_minutes"] + GRACE_MINUTES)
+    config.update(runs_dir=folder, skills_dir=skills.root, practice=desk.access, max_turns=400,
+                  claude_code={**(config.get("claude_code") or {}), "max_budget_usd": budget, "timeout": timeout},
+                  codex={**(config.get("codex") or {}), "timeout": timeout})
+    path = os.path.join(folder, "config.yaml")
+    with open(path, "w", encoding="utf-8") as f:
+        yaml.safe_dump(config, f)
+    config["config_path"] = path
+    args = argparse.Namespace(url=worker.sim.url, provider=None, model=None, profile="teach", allow_motion=True,
+                              allow_enable=False, max_steps=None, attempts=None)
+    row = {"model": model, "trial": 0, "ok": False, "outcome": "broke off", "claimed": False, "said": "", "wall_s": 0.0,
+           "cost_usd": None, "budget": budget, "skills": [], "layouts": []}
+    began = time.monotonic()
+    try:
+        desk.new()
+        worker.client.clear_stopped()
+        worker.client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=worker.client.state_seq)
+        task = LEARN.format(task=spec["prompt"], steps=config["max_steps"], minutes=spec["learn_minutes"], usd=budget, checks=spec["checks"],
+                            api=api_doc(make_toolbox(config, args, worker.client))) + extra
+        run_task, _ = build_task_runner(config, args, worker.client, log=lambda text: None, spec=parse_model(model))
+        result = run_task(task, "tools", worker.page.operator)
+    except Exception as e:
+        return {**row, "wall_s": round(time.monotonic() - began, 1),
+                "error": "stopped" if lab._cancel.is_set() else f"{type(e).__name__}: {e}"[:300]}
+    finally:
+        desk.check()
+        desk.close()
+        worker.now = {}
+    written = [s["name"] for s in skills.pending()]
+    row.update(ok=bool(written), outcome=f"wrote {', '.join(written)}" if written else "wrote no skill", claimed=result.success,
+               said=(result.summary or "")[:600], reason=result.reason, wall_s=round(time.monotonic() - began, 1),
+               cost_usd=result.cost_usd, calls=result.llm_calls, skills=written, layouts=desk.log)
+    if result.reason in ("error", "stopped"):
+        row.update(ok=False, error="stopped" if result.reason == "stopped" else (result.summary or "error")[:300])
+    return row
+
+
+def program_try(lab, spec: dict, run: str, worker, model: str, code: str, trial: int) -> dict | None:
+    """A program on its own, without an AI, on layout `trial` of the spec's seed. None if somebody pressed STOP."""
+    from k1_agent.primitives import Primitives
+    from k1_agent.sandbox import jsonable
+    from k1_agent.tools import ArmToolbox, program_said
+
+    sim, client, config = worker.sim, worker.client, lab.config
+    worker.now = {"run": run, "task": "its program, without AI", "model": model, "trial": trial}
+    try:
+        sim.poses.forget_saved()
+        sim.reset(sim.start_pose, change=tr.sample(spec, trial))
+        sim.controller.set_gripper(1.0)
+        client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=client.state_seq)
+        time.sleep(0.5)                         # a picture of the new layout
+        prims = Primitives(client, allow_motion=True, max_steps=config["max_steps"], max_step_rad=config["max_step_rad"],
+                           tolerance=config["tolerance"], move_timeout=config["move_timeout"])
+        result = ArmToolbox(prims, None, program_timeout=config["program_timeout"]).run_program(code)
+    except StoppedByOperator:
+        return None
+    finally:
+        worker.now = {}
+    with sim._lock:
+        verdict = tr.judge(sim.world, spec)
+    return {"trial": trial, "ok": verdict["ok"], "outcome": verdict["outcome"], "said": program_said(result.returned),
+            "returned": str(jsonable(result.returned))[:300], "error": result.error}
+
+
 class Learning:
     """Carries out (or goes on with) one learning run for a Lab."""
 
@@ -196,90 +307,26 @@ class Learning:
                     if not waiting:
                         return
                     model = waiting.pop(0)
-                row = self._session(worker, model, math.floor(100 * budgets[model]) / 100)
+                row = practise(self.lab, self.spec, self.about()["practice"], worker, model, math.floor(100 * budgets[model]) / 100)
                 self.store.add_row(self.about()["practice"], row)
                 if row.get("error"):
                     errors[model] = row["error"]
 
-        def guarded(worker):
-            try:
-                work(worker)
-            except Exception as e:
-                errors["practice"] = f"{type(e).__name__}: {e}"[:300]
-
-        try:
-            for _ in range(min(self.spec["at_once"], len(todo))):
-                self.lab.add_worker(self.spec["scene"])
-            threads = [threading.Thread(target=guarded, args=(w,), daemon=True) for w in self.lab.workers]
-            for t in threads:
-                t.start()
-            for t in threads:
-                t.join()
-        finally:
-            self.lab.close_workers()
+        broken = on_workers(self.lab, self.spec["scene"], min(self.spec["at_once"], len(todo)), work)
+        if broken:
+            errors["practice"] = broken
         return "; ".join(f"{m}: {e}" for m, e in errors.items())[:600]
-
-    def _session(self, worker, model: str, budget: float) -> dict:
-        from k1_agent.cli import build_task_runner, make_toolbox
-        from k1_agent.evals.evaluate import parse_model
-        from k1_agent.prompts import api_doc
-
-        spec, run = self.spec, self.about()["practice"]
-        folder = self.store.trial_dir(run, model, 0)
-        shutil.rmtree(folder, ignore_errors=True)               # a session that broke off
-        skills = SkillLibrary(os.path.join(folder, "skills"))
-        os.makedirs(skills.root)
-        desk = PracticeDesk(worker.sim, {"seed": spec["practice_seed"], "vary": spec["vary"], "target": spec["target"], "scene": spec["scene"]},
-                            spec["learn_minutes"])
-        worker.now = {"run": run, "task": "practice", "model": model, "trial": 0}
-        config = {k: v for k, v in self.lab.config.items() if k != "config_path"}
-        timeout = 60 * (spec["learn_minutes"] + GRACE_MINUTES)
-        config.update(runs_dir=folder, skills_dir=skills.root, practice=desk.access, max_turns=400,
-                      claude_code={**(config.get("claude_code") or {}), "max_budget_usd": budget, "timeout": timeout},
-                      codex={**(config.get("codex") or {}), "timeout": timeout})
-        path = os.path.join(folder, "config.yaml")
-        with open(path, "w", encoding="utf-8") as f:
-            yaml.safe_dump(config, f)
-        config["config_path"] = path
-        args = argparse.Namespace(url=worker.sim.url, provider=None, model=None, profile="teach", allow_motion=True,
-                                  allow_enable=False, max_steps=None, attempts=None)
-        row = {"model": model, "trial": 0, "ok": False, "outcome": "broke off", "claimed": False, "said": "", "wall_s": 0.0,
-               "cost_usd": None, "budget": budget, "skills": [], "layouts": []}
-        began = time.monotonic()
-        try:
-            desk.new()
-            worker.client.clear_stopped()
-            worker.client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=worker.client.state_seq)
-            task = LEARN.format(task=spec["prompt"], steps=config["max_steps"], minutes=spec["learn_minutes"], usd=budget, checks=spec["checks"],
-                                api=api_doc(make_toolbox(config, args, worker.client)))
-            run_task, _ = build_task_runner(config, args, worker.client, log=lambda text: None, spec=parse_model(model))
-            result = run_task(task, "tools", worker.page.operator)
-        except Exception as e:
-            return {**row, "wall_s": round(time.monotonic() - began, 1),
-                    "error": "stopped" if self.lab._cancel.is_set() else f"{type(e).__name__}: {e}"[:300]}
-        finally:
-            desk.check()
-            desk.close()
-            worker.now = {}
-        written = [s["name"] for s in skills.pending()]
-        row.update(ok=bool(written), outcome=f"wrote {', '.join(written)}" if written else "wrote no skill", claimed=result.success,
-                   said=(result.summary or "")[:600], reason=result.reason, wall_s=round(time.monotonic() - began, 1),
-                   cost_usd=result.cost_usd, calls=result.llm_calls, skills=written, layouts=desk.log)
-        if result.reason in ("error", "stopped"):
-            row.update(ok=False, error="stopped" if result.reason == "stopped" else (result.summary or "error")[:300])
-        return row
 
     # ---- the programs alone: no AI, no costs ----
 
     def _alone(self) -> str:
         """Run each model's program on new layouts. With several programs, the one saved last."""
-        spec, jobs, lock, broken = self.spec, [], threading.Lock(), []
+        spec, jobs, lock = self.spec, [], threading.Lock()
         for model, session in self.learned().items():
             folder = os.path.join(self.store.trial_dir(self.about()["practice"], model, 0), "skills", "pending")
-            programs = [n for n in session["skills"] if os.path.isfile(os.path.join(folder, n + ".py"))]
-            if not programs:
+            name = newest_program(folder, session["skills"])
+            if name is None:
                 continue
-            name = max(programs, key=lambda n: os.path.getmtime(os.path.join(folder, n + ".py")))
             with open(os.path.join(folder, name + ".py"), encoding="utf-8") as f:
                 code = f.read()
             done = {r["trial"] for r in self.about().get("alone", {}).get(model, {}).get("rows", [])}
@@ -289,59 +336,20 @@ class Learning:
             return ""
 
         def work(worker):
-            try:
-                while not self.lab._cancel.is_set():
-                    with lock:
-                        if not jobs:
-                            return
-                        trial, model, name, code = jobs.pop(0)
-                    row = self._program_try(worker, model, code, trial)
-                    if row is None:
+            while not self.lab._cancel.is_set():
+                with lock:
+                    if not jobs:
                         return
-                    with lock:
-                        alone = self.about().get("alone", {})
-                        mine = alone.get(model, {"program": name, "rows": []})
-                        self.store.update_learning(self.key, alone={**alone, model: {**mine, "rows": [*mine["rows"], row]}})
-            except Exception as e:
-                broken.append(f"{type(e).__name__}: {e}"[:300])
+                    trial, model, name, code = jobs.pop(0)
+                row = program_try(self.lab, {**spec, "seed": spec["seed"] + 1}, self.about()["practice"], worker, model, code, trial)
+                if row is None:
+                    return
+                with lock:
+                    alone = self.about().get("alone", {})
+                    mine = alone.get(model, {"program": name, "rows": []})
+                    self.store.update_learning(self.key, alone={**alone, model: {**mine, "rows": [*mine["rows"], row]}})
 
-        try:
-            for _ in range(min(3, len(jobs))):
-                self.lab.add_worker(spec["scene"])
-            threads = [threading.Thread(target=work, args=(w,), daemon=True) for w in self.lab.workers]
-            for t in threads:
-                t.start()
-            for t in threads:
-                t.join()
-        finally:
-            self.lab.close_workers()
-        return "; ".join(broken)
-
-    def _program_try(self, worker, model: str, code: str, trial: int) -> dict | None:
-        """One layout. None if somebody pressed STOP."""
-        from k1_agent.primitives import Primitives
-        from k1_agent.sandbox import jsonable
-        from k1_agent.tools import ArmToolbox, program_said
-
-        spec, sim, client, config = self.spec, worker.sim, worker.client, self.lab.config
-        worker.now = {"run": self.about()["practice"], "task": "its program, without AI", "model": model, "trial": trial}
-        try:
-            sim.poses.forget_saved()
-            sim.reset(sim.start_pose, change=tr.sample({**spec, "seed": spec["seed"] + 1}, trial))
-            sim.controller.set_gripper(1.0)
-            client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=client.state_seq)
-            time.sleep(0.5)                         # a picture of the new layout
-            prims = Primitives(client, allow_motion=True, max_steps=config["max_steps"], max_step_rad=config["max_step_rad"],
-                               tolerance=config["tolerance"], move_timeout=config["move_timeout"])
-            result = ArmToolbox(prims, None, program_timeout=config["program_timeout"]).run_program(code)
-        except StoppedByOperator:
-            return None
-        finally:
-            worker.now = {}
-        with sim._lock:
-            verdict = tr.judge(sim.world, spec)
-        return {"trial": trial, "ok": verdict["ok"], "outcome": verdict["outcome"], "said": program_said(result.returned),
-                "returned": str(jsonable(result.returned))[:300], "error": result.error}
+        return on_workers(self.lab, spec["scene"], min(3, len(jobs)), work)
 
     # ---- tries again ----
 

@@ -9,9 +9,11 @@ pytest.importorskip("PIL")
 
 from k1_agent import bench as b  # noqa: E402
 from k1_agent import blocks as bl  # noqa: E402
+from k1_agent.client import K1Client  # noqa: E402
 from k1_agent.lab import trials as tr  # noqa: E402
 from k1_agent.lab.failures import FALSE_CLAIM, failures  # noqa: E402
 from k1_agent.lab.store import Store  # noqa: E402
+from k1_agent.primitives import Primitives  # noqa: E402
 from k1_agent.sim import scene as sc  # noqa: E402
 from k1_agent.sim import sophia  # noqa: E402
 from k1_agent.sim.physics import COMMAND_STEPS, PHYSICS_POSES, PhysicsSim, World  # noqa: E402
@@ -185,6 +187,21 @@ def test_reach_puts_the_grip_point_there_pointing_down():
     link6 = sc.forward(joints, bl.WRIST)["link6"]
     assert link6.point(bl.WRIST.grasp_offset) == pytest.approx([0.29, 0.04, 0.05], abs=1e-4) and link6.r[2][0] < -0.999
     assert bl.reach(joints, (0.9, 0.0, 0.05)) is None
+
+
+def test_only_a_real_stack_is_taken_for_one():
+    """The two views of a job's stack check, on blocks put there by hand."""
+    joints = PHYSICS_POSES["overview"]["joints"]
+    with PhysicsSim(scene="tabletop") as sim, K1Client(sim.url, sim.token) as client:
+        for x, y, z, expected in ((0.0, 0.004, 0.0455, b.WORKED), (0.035, -0.05, 0.016, b.FAILED)):
+            sim.reset(joints, change={"second": [0.01, -0.02, 0.4]})
+            lying = sim.lying()
+            blue = lying["blue_block"]
+            lying["red_block"] = [blue[0] + x, blue[1] + y, z, 1, 0, 0, 0]
+            sim.reset(joints, change={"lying": lying})
+            client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=client.state_seq)
+            look = bl.StackCheck(Primitives(client, allow_motion=True, max_steps=1000))
+            assert look.look_at_stack()["result"] == expected and look.missing() == ""
 
 
 def test_a_pick_needs_both_witnesses():

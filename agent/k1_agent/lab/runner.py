@@ -23,6 +23,7 @@ from k1_agent import bench, blocks
 from k1_agent.client import K1Client, StoppedByOperator
 from k1_agent.evals.evaluate import AutoOperator, Page, parse_model, versions
 from k1_agent.lab import trials as tr
+from k1_agent.lab.coordinator import Job, check as check_job
 from k1_agent.lab.learning import Learning, check as check_learning
 from k1_agent.lab.store import Store
 from k1_agent.pricing import Spending
@@ -108,7 +109,7 @@ class Lab:
 
         def body():
             end = {"state": "idle", "last": now.get("run"), "last_suite": now.get("suite"), "last_bench": now.get("bench"),
-                   "last_learning": now.get("learning")}
+                   "last_learning": now.get("learning"), "last_job": now.get("job")}
             try:
                 end.update(work() or {})
             except Exception as e:
@@ -178,6 +179,26 @@ class Lab:
         self.store.update_learning(key, note="")
         self._start({"learning": key}, lambda: Learning(self, key).run())
 
+    def run_job(self, spec: dict) -> str:
+        if self.busy():
+            raise Busy("something is already running; stop it or wait for it to finish")
+        key = self.store.new_job(spec, versions(self.config, self.config["skills_dir"]))
+        self._start({"job": key}, lambda: Job(self, key).run())
+        return key
+
+    def resume_job(self, key: str, max_cost_usd: float | None = None, repaired: bool = False):
+        """Go on with a job that paused. `repaired`: a person has put the bench right: no fault, and the blocks back at their start."""
+        if self.busy():
+            raise Busy("something is already running; stop it or wait for it to finish")
+        about = self.store.job(key)
+        spec = about["spec"]
+        if about["status"] == "done" or about["status"] == "needs a person" and not (repaired and about["repairable"]):
+            raise tr.ExperimentError("this job has ended; start a new one")
+        changes = {} if max_cost_usd is None else {"max_cost_usd": max_cost_usd}
+        self.store.update_job(key, spec=check_job({**spec, **changes, **({"fault": ""} if repaired else {})}), repairable=False,
+                              **({"put_right": len(self.store.rows(about["attempts"]))} if repaired else {}))
+        self._start({"job": key}, lambda: Job(self, key).run())
+
     def _start_suite(self, key: str):
         runs = self.store.suite_run(key)["runs"]
         self._start({"suite": key}, lambda: self._run(runs, lambda note: self.store.update_suite_run(key, note=note)))
@@ -201,7 +222,7 @@ class Lab:
 
     def resume(self, key: str, max_cost_usd: float | None = None):
         about = self.store.run(key)
-        if about.get("suite") or about.get("learning"):
+        if about.get("suite") or about.get("learning") or about.get("job"):
             raise tr.ExperimentError("this run is part of something bigger; continue that instead")
         spec = about["experiment"]
         if max_cost_usd is not None:
@@ -289,10 +310,11 @@ class Lab:
             t.join()
         return "; ".join(notes + [f"{m}: {e}" for m, e in broken.items()])[:600]
 
-    def _trial(self, worker: Worker, key: str, spec: dict, model: str, trial: int) -> dict:
+    def _trial(self, worker: Worker, key: str, spec: dict, model: str, trial: int, change: dict | None = None) -> dict:
+        """One try by an AI, on layout `trial` or in the world that `change` describes."""
         from k1_agent.cli import build_task_runner
 
-        sim, client, change = worker.sim, worker.client, tr.sample(spec, trial)
+        sim, client, change = worker.sim, worker.client, tr.sample(spec, trial) if change is None else change
         row = {"model": model, "trial": trial, "change": change, "ok": False, "outcome": "broke off", "claimed": False,
                "said": "", "wall_s": 0.0, "cost_usd": None}
         folder = self.store.trial_dir(key, model, trial)

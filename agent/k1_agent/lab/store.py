@@ -8,6 +8,8 @@ Experiments and runs on disk, in one folder (`experiments_dir`, ~/.k1_agent/expe
     suites/<id>.json            benchmark suites made in the Lab
     suite-runs/<id>.json        a run of a suite: the suite, and the ids of its runs, one per task
     learning/<id>.json          a learning run (lab.learning): its spec, and the ids of its runs
+    jobs/<id>.json              a job (lab.coordinator): its spec, its log, and the ids of its runs
+    learned/<name>.md, .py      skills that jobs learned and accepted, for the simulator only; learned/old/ keeps replaced ones
     bench/<id>/report.json      a self-running test (k1_agent.bench, k1_agent.blocks), and a picture of each step that didn't work
 
 Experiments in agent/experiments and suites in agent/experiments/suites (`shared`) are part of the repository: they show up too, but only git changes them.
@@ -21,7 +23,10 @@ import statistics
 import threading
 import time
 
+import yaml
+
 from k1_agent.lab.trials import BASELINES, ExperimentError, check, check_suite, likely_range, suite_experiments
+from k1_agent.skills import SkillLibrary
 
 SHARED = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "experiments")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -63,7 +68,7 @@ class Store:
     def __init__(self, folder: str, shared: str = SHARED):
         self.folder, self.shared = folder, shared
         self._lock = threading.Lock()
-        for kind in ("experiments", "runs", "suites", "suite-runs", "bench", "learning"):
+        for kind in ("experiments", "runs", "suites", "suite-runs", "bench", "learning", "jobs", "learned"):
             os.makedirs(os.path.join(folder, kind), exist_ok=True)
 
     @staticmethod
@@ -159,12 +164,12 @@ class Store:
                 "total": spec["trials"] * len(spec["models"])}
 
     def runs(self) -> list[dict]:
-        """Newest first, without their rows, and without those that belong to a suite or a learning run."""
+        """Newest first, without their rows, and without those that belong to a suite, a learning run or a job."""
         found = []
         for key in sorted(os.listdir(os.path.join(self.folder, "runs")), reverse=True):
             try:
                 run = self.run(key)
-                if run.get("suite") or run.get("learning"):
+                if run.get("suite") or run.get("learning") or run.get("job"):
                     continue
                 found.append({k: run[k] for k in ("id", "started", "note", "done", "total", "models")} |
                              {"name": run["experiment"]["name"]})
@@ -307,6 +312,111 @@ class Store:
             except ExperimentError:                 # already gone
                 pass
         os.remove(self._learning(key))
+
+    # ---- jobs, and the skills they learned ----
+
+    def new_job(self, spec: dict, versions: dict) -> str:
+        from k1_agent.lab.coordinator import attempts_of, check as check_job
+
+        spec = check_job(spec)
+        key = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+        run = self.new_run(attempts_of(spec), versions, job=key)
+        skills = os.path.join(self.run_dir(run), "skills")
+        if spec["start_empty"]:
+            os.makedirs(skills)
+        else:
+            shutil.copytree(self.learned_dir, skills, ignore=shutil.ignore_patterns("old"))
+        started_with = [s["name"] for s in SkillLibrary(skills).list()]
+        self._write(os.path.join(self.folder, "jobs", key + ".json"),
+                    {"spec": spec, "started": time.strftime("%Y-%m-%d %H:%M"), "status": "running", "note": "", "versions": versions,
+                     "attempts": run, "rounds": [], "log": [], "put_right": 0, "repairable": False, "started_with": started_with})
+        return key
+
+    def _job(self, key: str) -> str:
+        path = os.path.join(self.folder, "jobs", self._id(key) + ".json")
+        if not os.path.isfile(path):
+            raise ExperimentError("no such job")
+        return path
+
+    def job(self, key: str) -> dict:
+        return {**_json(self._job(key)), "id": key}
+
+    def update_job(self, key: str, **changes):
+        path = self._job(key)
+        with self._lock:
+            self._write(path, {**_json(path), **changes})
+
+    def add_round(self, key: str):
+        """A practice session is about to begin."""
+        about = self.job(key)
+        spec, number = about["spec"], len(about["rounds"])
+        run = self.new_run({**self.run(about["attempts"])["experiment"], "name": f"{spec['name'][:50]}: practice {number + 1}", "trials": 1,
+                            "seed": spec["practice_seed"] + number}, about["versions"], job=key)
+        self.update_job(key, rounds=[*about["rounds"], {"practice": run, "program": None, "rows": [], "accepted": None}])
+
+    def update_round(self, key: str, index: int, **changes):
+        rounds = self.job(key)["rounds"]
+        rounds[index] = {**rounds[index], **changes}
+        self.update_job(key, rounds=rounds)
+
+    def job_result(self, key: str) -> dict:
+        """The job with its cost so far and the skills it wrote."""
+        about = self.job(key)
+        attempts, skills = self.rows(about["attempts"]), []
+        cost = sum(r.get("cost_usd") or 0 for r in attempts)
+        for number, turn in enumerate(about["rounds"]):
+            for session in self.rows(turn["practice"]):
+                cost += session.get("cost_usd") or 0
+                library = SkillLibrary(os.path.join(self.trial_dir(turn["practice"], session["model"], 0), "skills"))
+                skills += [{"round": number, "name": n, "note": library.read(n, pending=True), "program": library.read_code(n, pending=True),
+                            "accepted": bool(turn["accepted"]) and n == turn["program"]} for n in session["skills"]]
+        return {**about, "tries": attempts, "skills": skills, "cost_usd": round(cost, 4)}
+
+    def jobs(self) -> list[dict]:
+        found = []
+        for name in sorted(os.listdir(os.path.join(self.folder, "jobs")), reverse=True):
+            try:
+                about = self.job(name.removesuffix(".json"))
+                found.append({k: about[k] for k in ("id", "started", "status")} | {"name": about["spec"]["name"], "model": about["spec"]["model"]})
+            except (ValueError, OSError, KeyError):
+                continue
+        return found
+
+    def delete_job(self, key: str):
+        """The job and its runs. What it learned stays in the library."""
+        about = self.job(key)
+        for run in (about["attempts"], *(turn["practice"] for turn in about["rounds"])):
+            try:
+                self.delete_run(run)
+            except ExperimentError:                 # already gone
+                pass
+        os.remove(self._job(key))
+
+    @property
+    def learned_dir(self) -> str:
+        return os.path.join(self.folder, "learned")
+
+    def learned(self) -> list[dict]:
+        return [{**s, "note": SkillLibrary(self.learned_dir).read(s["name"])} for s in SkillLibrary(self.learned_dir).list()]
+
+    @staticmethod
+    def write_skill(folder: str, name: str, meta: dict, body: str, code: str):
+        for ext, text in ((".md", "---\n" + yaml.safe_dump(meta, sort_keys=False) + "---\n\n" + body + "\n"), (".py", code)):
+            with open(os.path.join(folder, name + ext), "w", encoding="utf-8") as f:
+                f.write(text)
+
+    def learn(self, name: str, meta: dict, body: str, code: str):
+        self.forget(name)
+        self.write_skill(self.learned_dir, name, meta, body, code)
+
+    def forget(self, name: str):
+        """Take a learned skill out of the library. It stays in learned/old/."""
+        for ext in (".md", ".py"):
+            path = os.path.join(self.learned_dir, self._id(name.replace("_", "-")) and name + ext)
+            if os.path.isfile(path):
+                old = os.path.join(self.learned_dir, "old")
+                os.makedirs(old, exist_ok=True)
+                os.replace(path, os.path.join(old, f"{time.strftime('%Y%m%d-%H%M%S')}-{name}{ext}"))
 
     # ---- self-running tests ----
 

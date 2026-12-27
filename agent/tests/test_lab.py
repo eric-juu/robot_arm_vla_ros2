@@ -13,6 +13,7 @@ pytest.importorskip("mujoco")
 pytest.importorskip("PIL")
 
 from k1_agent.cli import load_config  # noqa: E402
+from k1_agent.lab import coordinator as co  # noqa: E402
 from k1_agent.lab import learning as ln  # noqa: E402
 from k1_agent.lab import trials as tr  # noqa: E402
 from k1_agent.lab.server import LabServer  # noqa: E402
@@ -54,7 +55,7 @@ if model.startswith("pupil"):
         tools = make_toolbox(config, flags, client, Trace(config["runs_dir"], "mcp"))
         skills = [s["name"] for s in tools.skills.list()]
         if "practice" in config:
-            assert skills == [] and "practice_check" in tools.available() and "k1.go_pose" in args[args.index("-p") + 1]
+            assert (skills == [] or model == "pupil-slow") and "practice_check" in tools.available() and "k1.go_pose" in args[args.index("-p") + 1]
             assert tools.call("practice_check", {})[0]["what_happened"] == "missed"
             bad = tools.call("practice_program", {"code": "def run(k1): return k1.go_home()", "layouts": 1})[0]["tries"]
             assert [t["task_done"] for t in bad] == [False]
@@ -70,6 +71,8 @@ if model.startswith("pupil"):
             good = tools.call("practice_program", {"code": code, "layouts": 1})[0]["tries"]
             assert good[0]["task_done"] and good[0]["layout"] == 3 and good[0]["program_said"] == "done", good
             liar = "def run(k1): return {'task_done': True}"
+            if model == "pupil-slow" and not skills:
+                code = liar
             if model == "pupil-dear":
                 code = liar
                 assert tools.call("practice_program", {"code": liar, "layouts": 1})[0]["tries"][0]["false_success"]
@@ -77,8 +80,15 @@ if model.startswith("pupil"):
             tools.call("save_skill_draft", {"name": "both", "markdown": "Run it.", "code": code})
         else:
             assert "practice_check" not in tools.available()
+            if model == "pupil-tower":
+                for pose, grip in (("above_a", 1.0), ("at_a", 0.0), ("above_a", 1.0)):
+                    tools.call("go_pose", {"name": pose})
+                    tools.call("set_gripper", {"value": grip})
             if skills:
                 tools.call("run_skill", {"name": skills[0]})
+            if model in ("pupil-job", "pupil-slow", "pupil-tower"):
+                claim = {"type": "tool_use", "name": "mcp__k1__done", "input": {"success": True, "summary": "both pressed"}}
+                say(type="assistant", message={"content": [claim]})
     if model == "pupil-dear":
         say(type="result", subtype="error_max_budget_usd", is_error=True, total_cost_usd=0.2, num_turns=3)
         sys.exit(1)
@@ -474,6 +484,95 @@ def test_learning_from_first_tries_to_tries_again(lab):
     wait(idle, 60)
     result = ask(f"api/learning/{key}")
     assert not result["finished"] and "spending limit" in result["note"] and result["cost_usd"] <= 0.7
+
+
+def test_job_specs_are_checked():
+    spec = co.check({"task": "two-buttons", "model": GOOD})
+    assert (spec["target"], spec["attempts"], spec["checks"], co.needed(20)) == ("rst+sw1", 2, 20, 18) and co.check(spec) == spec
+    for wrong in ({"task": "tea"}, {"fault": "blue_away"}, {"model": "exact"}, {"model": None}, {"seed": 7}, {"attempts": 0}, {"fault": "haunted"}, {"max_cost_usd": 0.5},
+                  {"rounds": True}):
+        with pytest.raises(tr.ExperimentError):
+            co.check({**spec, **wrong})
+
+
+def test_what_the_board_says_about_its_setup():
+    def lines(*texts):
+        return [{"port": port, "time": i, "text": text} for i, (port, text) in enumerate(texts)]
+    fine, boot = ("fpga", "alive 1"), ("soc", "boot: chip started")
+    assert co.reported(lines(fine, boot, ("soc", "button sw1 pressed (1)"), ("fpga", "ready"))) == ["rst", "sw1", "fpga_rst"]
+    assert co.setup_before(lines(fine)) == "" and "nothing arrives" in co.setup_before([]) and "nothing touches" in co.setup_before(lines(fine, boot))
+    assert co.setup_after(lines(fine), lines(fine)) == "" == co.setup_after(lines(boot), lines(fine, ("soc", "alive 2")))
+    assert "stopped responding" in co.setup_after(lines(boot), lines(fine)) and "silent" in co.setup_after(lines(boot), [])
+
+
+JOB = {"task": "two-buttons", "vary": {}, "max_trial_usd": 0.3, "learn_usd": 1, "max_cost_usd": 4, "checks": 5, "attempts": 1}
+
+
+def test_a_job_learns_what_it_cannot_do_and_the_next_one_knows_it(lab):
+    """The first practice gives a program that lies, which the test refuses; the second one is accepted."""
+    server, ask, wait, _ = lab
+    assert ask("api/do/run-job", {"job": {**JOB, "model": "exact"}})[0] == 400
+    key = ask("api/do/run-job", {"job": {**JOB, "model": "claude-code:pupil-slow"}})["id"]
+    assert not wait(idle, 200)["lab"].get("error")
+    job = ask(f"api/job/{key}")
+    assert job["status"] == "done", job["log"]
+    assert [e["kind"] for e in job["log"]] == ["attempt", "decide", "practice", "test", "decide", "practice", "test", "attempt", "done"]
+    assert [(t["ok"], t["claimed"], t["done"], t["saw"]) for t in job["tries"]] == [
+        (False, True, False, "the board reported no button"), (True, True, True, "the board reported rst, then sw1")]
+    assert [r["accepted"] for r in job["rounds"]] == [False, True] and [s["accepted"] for s in job["skills"]] == [False, True]
+    assert job["cost_usd"] == pytest.approx(0.8) and not os.path.exists(os.path.join(server.config["skills_dir"], "both.md"))
+    library = ask("api/library")
+    assert [s["name"] for s in library["learned"]] == ["both"] and "accepted by rule" in library["learned"][0]["note"]
+    assert library["runs"] == [] and ask("api/do/resume-job", {"id": key})[0] == ask("api/do/delete-run", {"id": job["attempts"]})[0] == 400
+
+    again = ask("api/do/run-job", {"job": {**JOB, "model": "claude-code:pupil-job"}})["id"]             # knows it from the start
+    wait(idle, 60)
+    job = ask(f"api/job/{again}")
+    assert (job["status"], job["started_with"], job["rounds"], len(job["tries"])) == ("done", ["both"], [], 1)
+    ask("api/do/delete-job", {"id": key})
+    assert [j["id"] for j in ask("api/library")["jobs"]] == [again] and len(ask("api/library")["learned"]) == 1
+    ask("api/do/forget-skill", {"name": "both"})
+    assert ask("api/library")["learned"] == [] and len(os.listdir(os.path.join(server.store.learned_dir, "old"))) == 2
+
+
+def test_a_job_asks_for_a_person_when_the_board_is_broken(lab):
+    server, ask, wait, _ = lab
+    key = ask("api/do/run-job", {"job": {**JOB, "model": GOOD, "fault": "unplugged"}})["id"]
+    wait(idle, 60)
+    job = ask(f"api/job/{key}")
+    assert (job["status"], job["cost_usd"], job["tries"]) == ("needs a person", 0, []) and "USB" in job["note"]
+    ask("api/do/resume-job", {"id": key, "repaired": True, "max_cost_usd": 1})                          # GOOD presses only RST
+    wait(idle, 60)
+    job = ask(f"api/job/{key}")
+    assert job["status"] == "paused" and "spending limit" in job["note"] and job["tries"][0]["saw"].endswith("reported rst") and not job["tries"][0]["done"]
+
+
+def test_a_stacking_job_uses_the_camera_and_goes_on_from_where_the_blocks_are(lab):
+    server, ask, wait, _ = lab
+    spec = {**JOB, "task": "stack", "model": "claude-code:pupil-tower", "fault": "blue_away", "attempts": 3}
+    key = ask("api/do/run-job", {"job": spec})["id"]
+    wait(idle, 60)
+    job = ask(f"api/job/{key}")
+    assert (job["status"], job["repairable"], job["cost_usd"]) == ("needs a person", True, 0) and "blue block" in job["note"]
+    ask("api/do/resume-job", {"id": key, "repaired": True, "max_cost_usd": 1})
+    wait(idle, 120)
+    job = ask(f"api/job/{key}")         # it only lifts and drops the red block, and says it is done
+    assert job["status"] == "paused" and [(t["claimed"], t["done"], t["ok"]) for t in job["tries"]] == [(True, False, False)] * 3, job["log"]
+    start, later = (job["tries"][i]["lying"]["red_block"][:2] for i in (0, 1))
+    assert job["tries"][1]["change"]["lying"]["red_block"][:2] == start != later
+
+
+def test_a_job_pauses_when_the_ai_cannot_work_and_goes_on_later(lab):
+    server, ask, wait, _ = lab
+    key = ask("api/do/run-job", {"job": {**JOB, "model": BROKEN}})["id"]
+    wait(idle, 60)
+    job = ask(f"api/job/{key}")
+    assert job["status"] == "paused" and "usage limit" in job["note"] and job["rounds"] == []           # not a failure of the arm
+    key = ask("api/do/run-job", {"job": {**JOB, "model": "claude-code:slow"}})["id"]
+    wait(lambda s: any(w.get("task", "").startswith("Press") for w in s["lab"]["live"]), 60)
+    ask("api/do/stop", {})
+    wait(idle, 30)
+    assert (ask(f"api/job/{key}")["status"], ask(f"api/job/{key}")["note"]) == ("paused", "stopped")
 
 
 def test_stacking_two_blocks():

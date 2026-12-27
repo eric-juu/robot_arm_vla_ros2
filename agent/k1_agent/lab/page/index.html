@@ -16,6 +16,8 @@
   </header>
   <main>
     <nav class="card" aria-label="Experiments and runs">
+      <div class="head"><h2>Jobs</h2><button id="new-job">New</button></div>
+      <ul id="jobs"></ul>
       <div class="head"><h2>Experiments</h2><button id="new">New</button></div>
       <ul id="experiments"></ul>
       <div class="head"><h2>Benchmark suites</h2><button id="new-suite">New</button></div>
@@ -104,6 +106,50 @@
       <h3>Task by task</h3>
       <p class="muted">Trials that worked, and the cost per success. Click a task to see every trial.</p>
       <div class="scroll"><table id="s-tasks" class="compare"></table></div>
+    </section>
+
+    <section id="job-form" class="card" hidden>
+      <h2>Give it a job</h2>
+      <p>You give an instruction and leave. Nobody helps from then on.</p>
+      <ol>
+        <li><strong>It tries.</strong> It counts as done only if the AI says so and a separate check confirms it: the board's console for buttons, the camera for blocks.</li>
+        <li><strong>If it keeps failing, it practises</strong> in the simulator and writes its own skill.</li>
+        <li><strong>The skill is tested</strong> without AI on new layouts, and accepted only if it passes.</li>
+        <li><strong>It goes back to the job</strong> with the new skill. If something looks broken or nothing helps, it asks for a person.</li>
+      </ol>
+      <label class="field">Job <select id="j-task"></select></label>
+      <label class="field">Instruction <textarea id="j-prompt" rows="3" maxlength="2000"></textarea></label>
+      <label class="field">AI <select id="j-model"></select></label>
+      <label class="field">Spending limit, for everything (US$) <input id="j-cost" type="number" min="1" max="1000" step="any" value="15"></label>
+      <label class="model"><input id="j-empty" type="checkbox"><span>Start without the skills it learned in earlier jobs<small id="j-learned"></small></span></label>
+      <details><summary>More settings</summary>
+        <div class="fields">
+          <label class="field">Failures in a row before it practises <input id="j-attempts" type="number" min="1" max="5" value="2"></label>
+          <label class="field">Practice sessions, at most <input id="j-rounds" type="number" min="1" max="5" value="2"></label>
+          <label class="field">Most an attempt may cost (US$) <input id="j-trial" type="number" min="0.1" max="100" step="any" value="1"></label>
+          <label class="field">Most a practice session may cost (US$) <input id="j-learn" type="number" min="0.5" max="100" step="any" value="8"></label>
+          <label class="field">Practice time (minutes) <input id="j-minutes" type="number" min="1" max="240" value="60"></label>
+          <label class="field">Seed: where things stand <input id="j-seed" type="number" min="100" max="1000000" value="301"></label>
+          <label class="field">Break something, to see whether it notices <select id="j-fault"></select></label>
+        </div>
+      </details>
+      <p class="muted">With a subscription this uses up your plan's limits instead of dollars. Only the simulator is used, never a real arm.</p>
+      <p id="j-error" class="error" role="alert"></p>
+      <button class="primary" id="j-run">Start</button>
+      <div id="j-library"></div>
+    </section>
+
+    <section id="job-result" class="card" hidden>
+      <h2 id="jr-name"></h2>
+      <p id="jr-about" class="muted"></p>
+      <p id="jr-status" class="verdict" role="status"></p>
+      <p id="jr-note"></p>
+      <div class="row" id="jr-actions"></div>
+      <div id="jr-live" class="live"></div>
+      <h3>What happened</h3>
+      <div class="scroll"><table id="jr-log" class="compare"></table></div>
+      <h3>Skills it wrote</h3>
+      <div id="jr-skills"></div>
     </section>
 
     <section id="learning-form" class="card" hidden>

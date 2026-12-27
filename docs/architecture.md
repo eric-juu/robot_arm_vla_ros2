@@ -1,0 +1,111 @@
+# How the autonomous lab bench fits together
+
+**The goal:** a person gives a general instruction. The system carries it out, checks the result, and when it keeps failing it practises, writes a skill and tries again, without a person.
+
+**Today** the whole loop runs by itself for two tasks, in the simulator: pressing RST and then SW1 on the Sophia Lake, and stacking the red block on the blue one. For other tasks and the real arm, parts of it are still missing.
+
+## The loop
+
+```mermaid
+flowchart TD
+    A[1. Instruction from a person] --> S{Does the bench<br/>look all right?}
+    S -- no --> P[Ask a person]
+    S -- yes --> B[2. A fresh AI does the task<br/>with the skills it has]
+    B --> C{3. Did it work?<br/>AI says so AND the witness confirms it}
+    C -- yes --> D[Done]
+    C -- "no, first time" --> S
+    C -- "no, twice in a row" --> H[4. Practise in the simulator<br/>and write a skill]
+    H --> I{5. Test without AI on 20 new layouts:<br/>18 work, and never a wrong done}
+    I -- fails --> H
+    I -- "fails again" --> P
+    I -- passes --> J[6. Skill joins the learned skills]
+    J --> B
+    B -- "accepted skill keeps failing" --> P
+```
+
+Who does what:
+
+- **The coordinator** decides what happens next. It is ordinary code with fixed rules, not an AI ([`coordinator.py`](../agent/k1_agent/lab/coordinator.py)).
+- **The AI** does the task, practises and writes the skill.
+- **The simulator** is the judge in practice and in the skill's test. In the job itself the coordinator never asks it: it uses only what a real bench would know. What really happened is written beside each decision, so you can check the coordinator.
+
+## The witness: who confirms the result
+
+An AI sometimes says "done" when it isn't, so each task has a second opinion that doesn't come from the AI:
+
+| | Buttons | Blocks |
+|---|---|---|
+| **Confirms "done"** | The board's console reports exactly the right buttons, once each and in order | The wrist camera looks at the red block from two places. Only a block standing one block above the table has the right size in both and is in the same spot |
+| **Before starting** | The console is alive, and nothing restarts by itself | Both blocks are on the table and within reach |
+| **After a failed try** | Starts over, with the board in the same place | Puts down what the gripper still holds, and goes on from where the blocks are |
+
+If the witness can't tell, it counts as not done. The code: `Console` and `Camera` in [`coordinator.py`](../agent/k1_agent/lab/coordinator.py), and `StackCheck` in [`blocks.py`](../agent/k1_agent/blocks.py).
+
+**How good is the camera check?** In the simulator, on 39 layouts, it confirmed all 16 real stacks and none of the 23 others. One known gap: a red block that balances more than 15 mm off centre does stand on the blue one, so the camera confirms it, while the Lab's rule calls that a miss. It also assumes that only the blue block is there to stand on.
+
+## Running a job
+
+In the Lab (`k1-agent lab`), press **New** next to **Jobs**, pick a job and an AI, and press Start.
+
+**It uses up your plan's limits**, up to the spending limit of the job. If your plan's limit is reached, the job pauses, and **Continue** goes on where it was.
+
+| It ends as | When |
+|---|---|
+| **Done** | The AI says so, and the witness confirms it |
+| **Needs a person** | Something looks broken or is out of reach; or the practice sessions gave no good skill; or an accepted skill keeps failing on this bench |
+| **Paused** | You pressed Stop, a limit was reached, or the AI couldn't work |
+
+To see how it handles a problem, break something under **More settings**.
+
+**The learned skills** are in `~/.k1_agent/experiments/learned/`. The next job starts with them, so it shouldn't have to learn the same thing twice. Replaced ones are kept in `old/`. **Only jobs in the simulator use them.** For the real arm, a person still has to copy a skill and approve it ([skills.md](skills.md)).
+
+## What works where
+
+| Step | In the simulator | On the real bench |
+|---|---|---|
+| Do an instruction | Yes, any task | Yes |
+| Notice that something is wrong | Both tasks | Not yet: the real console can't be read, and the camera's place on the wrist isn't measured |
+| Confirm the result | Both tasks | Not yet, for the same reasons |
+| Start practice by itself | Both tasks | Jobs don't run on the real arm yet |
+| Practise and write a skill | Both tasks | Never: practice stays in the simulator |
+| Accept a skill | By rule, for the simulator | A person |
+
+What the coordinator can't tell: a missed press from a button or chip that is dead. It then practises once for nothing, and asks a person when the skill that passed its test still fails on the board.
+
+## The parts
+
+```
+person ── instruction ──► AI agent (Claude Code, Codex or an API model)
+                            │  reads ◄── skill library (notes and programs)
+                            │  uses the arm's tools
+                            ▼
+                          k1_web (limits, speed cap, STOP) ──► real arm, or the simulator
+
+Lab (simulator only): jobs, comparisons, learning runs, self-running tests ──► results, learned skills
+```
+
+- **AI agent:** thinks, looks, moves and judges its own work.
+- **Skill library:** what it has learned. A program runs without an AI, so routine steps are fast and free.
+- **k1_web:** every move goes through it. No skill can get around it ([safety.md](safety.md)).
+- **Lab:** where practice and tests happen, so mistakes cost nothing.
+
+## What is still missing
+
+1. **Practice for any task.** It needs a simulated scene and a way to tell whether the task was done. Both are made by hand for the two tasks above, and an instruction in plain words has neither. This is the hardest part.
+2. **Jobs with several steps**, such as "press RST, read the display, then press SW1", with a skill for each step.
+3. **A witness for every new task.** The console and the camera check only cover these two.
+4. **The real bench:** reading the real board's console, measuring where the camera sits on the wrist, and checking a simulator-made skill slowly on the real arm with a person at STOP.
+
+Whatever is automated, these stay: the safety limits, STOP, the spending limits, and practice only in the simulator.
+
+## Does the learning part work?
+
+In one small test (5 tries per model, simulator only, 2026-12-27) the models got a two-button task without any skill:
+
+| Model | Before practice | After practice | Its program alone, no AI |
+|---|---|---|---|
+| Sonnet 5.6 | 2 of 5 | 5 of 5 | 20 of 20 |
+| Opus 5.6 | 4 of 5 | 5 of 5 | 19 of 20 |
+| Opus 5.5 | 0 of 5 | 0 of 5 | 0 of 20 |
+
+So practice and the test of a skill can work without help, depending on the model. How that is measured: [learning.md](learning.md).

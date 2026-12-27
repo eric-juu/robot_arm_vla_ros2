@@ -9,6 +9,7 @@ import time
 from k1_agent import accounts
 from k1_agent.lab import trials as tr
 from k1_agent.evals.evaluate import skills_hash
+from k1_agent.lab import coordinator as co
 from k1_agent.lab import learning as ln
 from k1_agent.lab.failures import failures
 from k1_agent.lab.runner import MAX_ROUNDS, Busy, Lab
@@ -71,6 +72,11 @@ class LabServer:
         self._check_ready(spec["models"])
         return {"id": self.lab.run_learning(spec)}
 
+    def start_job(self, data: dict) -> dict:
+        spec = co.check(data.get("job"))
+        self._check_ready([spec["model"]])
+        return {"id": self.lab.run_job(spec)}
+
     def _check_ready(self, models: list[str]):
         found = self.accounts
         for model in models:
@@ -115,6 +121,9 @@ class LabServer:
                     "prompts": tr.PROMPTS, "max_trials": tr.MAX_TRIALS, "max_ai_trials": tr.MAX_AI_TRIALS,
                     "max_tasks": tr.MAX_TASKS, "faults": sophia.FAULTS, "max_rounds": MAX_ROUNDS,
                     "learnings": store.learnings(), "learn_tasks": ln.TASKS,
+                    "jobs": store.jobs(), "learned": store.learned(),
+                    "job_tasks": {k: {**ln.TASKS[k], "faults": faults, "prompt": tr.standard_prompt(ln.TASKS[k]["scene"], ln.TASKS[k]["target"])}
+                                  for k, faults in co.TASKS.items()},
                     "benches": [{k: b.get(k) for k in ("id", "kind", "started", "status", "fault")} for b in store.benches()]}
 
         @app.get("/api/bench/{key}")
@@ -131,6 +140,10 @@ class LabServer:
         @app.get("/api/learning/{key}")
         def learning(key: str):
             return answer(lambda: store.learning_result(key))
+
+        @app.get("/api/job/{key}")
+        def job(key: str):
+            return answer(lambda: store.job_result(key))
 
         @app.get("/api/failures")
         def failure_log():
@@ -169,7 +182,7 @@ class LabServer:
             if lab.busy() and lab.now.get("run") == d.get("id"):
                 raise Busy("stop it first")
             about = store.run(d.get("id"))
-            if about.get("suite") or about.get("learning"):
+            if about.get("suite") or about.get("learning") or about.get("job"):
                 raise tr.ExperimentError("this run is part of something bigger, such as a suite's run; delete that instead")
             store.delete_run(d.get("id"))
 
@@ -183,6 +196,11 @@ class LabServer:
                 raise Busy("stop it first")
             store.delete_learning(d.get("id"))
 
+        def delete_job(d):
+            if lab.busy() and lab.now.get("job") == d.get("id"):
+                raise Busy("stop it first")
+            store.delete_job(d.get("id"))
+
         def delete_bench(d):
             if lab.busy() and lab.now.get("bench") == d.get("id"):
                 raise Busy("stop it first")
@@ -194,6 +212,10 @@ class LabServer:
             "run-learning": self.start_learning,
             "resume-learning": lambda d: lab.resume_learning(d.get("id"), d.get("max_cost_usd")),
             "delete-learning": delete_learning,
+            "run-job": self.start_job,
+            "resume-job": lambda d: lab.resume_job(d.get("id"), d.get("max_cost_usd"), d.get("repaired") is True),
+            "delete-job": delete_job,
+            "forget-skill": lambda d: store.forget(str(d.get("name"))),
             "save": lambda d: {"id": store.save(d.get("experiment"), d.get("id"))},
             "delete": lambda d: store.delete(d.get("id")),
             "delete-run": delete_run,

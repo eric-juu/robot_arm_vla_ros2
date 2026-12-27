@@ -257,7 +257,7 @@ class World:
     def change(self, change: dict):
         """Make the world differ from the ideal one, for an experiment's trial. Everything not named is as built.
         x, y (m) and yaw (rad): where the subject is; second: the same for the second block, [x, y, yaw]; light, motors, friction: factors on the brightness, the
-        motors' stiffness and their friction; stylus: [y, z], how far its tip is off centre (m); faults: what is wrong
+        motors' stiffness and their friction; lying: {block: [x, y, z, quaternion]}, where blocks were left, instead of the above; stylus: [y, z], how far its tip is off centre (m); faults: what is wrong
         with the board (sophia.FAULTS), from the next place()."""
         model = self.model
         for name, value in self._original.items():
@@ -282,6 +282,9 @@ class World:
             self.moved_second = {**second, "yaw": second.get("yaw", 0.0) + yaw, "xyz": [second["xyz"][0] + x, second["xyz"][1] + y, second["xyz"][2]]}
             model.qpos0[start:start + 2] = self.moved_second["xyz"][:2]
             model.qpos0[start + 3:start + 7] = [math.cos(self.moved_second["yaw"] / 2), 0, 0, math.sin(self.moved_second["yaw"] / 2)]
+        for name, pose in change.get("lying", {}).items():
+            start = model.jnt_qposadr[model.body(name).jntadr[0]]
+            model.qpos0[start:start + 7] = pose
         light, motors = change.get("light", 1.0), change.get("motors", 1.0)
         model.light_diffuse[:] = self._original["light_diffuse"] * light
         model.vis.headlight.ambient[:], model.vis.headlight.diffuse[:] = [v * light for v in self._headlight]
@@ -473,6 +476,12 @@ class PhysicsSim(SimServer):
         """Where a block's centre is, in metres."""
         with self._lock:
             return self.data.body(name).xpos.tolist()
+
+    def lying(self) -> dict:
+        """Where every block is now, for `change` to put them back there."""
+        with self._lock:
+            starts = {o["name"]: self.model.jnt_qposadr[self.model.body(o["name"]).jntadr[0]] for o in self.world.objects if o["kind"] == "block"}
+            return {name: self.data.qpos[start:start + 7].tolist() for name, start in starts.items()}
 
     def board_status(self) -> dict:
         """What the Sophia Lake has noticed: presses, forces, LEDs (see sophia.SophiaLake.status)."""

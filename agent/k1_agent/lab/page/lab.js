@@ -13,6 +13,7 @@ const BASELINES = {taught: ["Saved poses", "no AI, free: repeats recorded moves,
 const TOOLS = {"claude-code": "Claude Code", codex: "Codex", anthropic: "API", openai: "API", gemini: "API"};
 let library = null, state = null, editing = null, shown = null, run = null, picked = null, extra = [], wasBusy = false;
 let benchRun = null;                                    // the self-running test on show
+let job = null;                                          // the job on show
 let learning = null;                                     // the learning run on show
 let suiteForm = false, tasks = [], suiteRun = null;     // the form edits a suite, its tasks; the suite's run on show
 
@@ -62,6 +63,7 @@ async function poll() {
     if (shown && ((busy || wasBusy) && lab.run === shown || wasBusy && !busy && shown === lab.last)) await showRun(shown, true);
     if (benchRun && !$("bench-result").hidden && (busy && lab.bench === benchRun.id || wasBusy && !busy && lab.last_bench === benchRun.id)) await showBench(benchRun.id, true);
     if (learning && !$("learning-result").hidden && (busy && lab.learning === learning.id || wasBusy && !busy && lab.last_learning === learning.id)) await showLearning(learning.id, true);
+    if (job && !$("job-result").hidden && (busy && lab.job === job.id || wasBusy && !busy && lab.last_job === job.id)) await showJob(job.id, true);
     updateRunButton();
     wasBusy = busy;
   } catch (e) {
@@ -94,11 +96,13 @@ function renderLists() {
     r.id === onShow, () => r.isSuite ? showSuite(r.id) : showRun(r.id))));
   $("learnings").replaceChildren(...(library.learnings || []).map((r) => item(r.name, `${r.started}, ${r.finished ? "finished" : "not finished"}`,
     !$("learning-result").hidden && !!learning && learning.id === r.id, () => showLearning(r.id))));
+  $("jobs").replaceChildren(...(library.jobs || []).map((j) => item(j.name, `${j.started}, ${oneName(j.model)}, ${j.status}`,
+    !$("job-result").hidden && !!job && job.id === j.id, () => showJob(j.id))));
   $("benches").replaceChildren(...library.benches.map((b) => item(benchName(b), `${b.started}, ${b.status}`,
     !$("bench-result").hidden && !!benchRun && benchRun.id === b.id, () => showBench(b.id))));
   if (!runs.length) $("runs").append(el("li", {className: "muted", textContent: "none yet"}));
 }
-function show(id) { for (const part of ["form", "result", "suite-result", "bench-form", "bench-result", "learning-form", "learning-result", "failures", "empty"]) $(part).hidden = part !== id; }
+function show(id) { for (const part of ["form", "result", "suite-result", "bench-form", "bench-result", "learning-form", "learning-result", "job-form", "job-result", "failures", "empty"]) $(part).hidden = part !== id; }
 
 // ---- designing ----
 
@@ -291,7 +295,7 @@ function renderRun(news) {
   const unfinished = run.done < run.total;
   $("r-note").textContent = active ? `${run.done} of ${run.total} trials done.` :
     lab.replayed && lab.last === run.id ? `The replay ended: ${lab.replayed === "ok" ? "it worked" : lab.replayed}.` :
-    unfinished ? `Not finished: ${run.done} of ${run.total} trials.${run.note ? ` ${run.note[0].toUpperCase()}${run.note.slice(1)}.` : ""}` : "";
+    unfinished && !run.job ? `Not finished: ${run.done} of ${run.total} trials.${run.note ? ` ${run.note[0].toUpperCase()}${run.note.slice(1)}.` : ""}` : "";
   renderLive($("live"), mine ? lab.live : lab.live ? lab.live.filter((w) => w.run === run.id) : []);
   const key = JSON.stringify([news && run.rows.length, run.note, active, lab.state, run.id]);
   if ($("r-actions").dataset.key === key) return;
@@ -302,13 +306,14 @@ function renderRun(news) {
   $("r-actions").replaceChildren(...[
     run.suite ? el("button", {textContent: "Back to the suite", onclick: () => showSuite(run.suite)}) : null,
     run.learning ? el("button", {textContent: "Back to the learning run", onclick: () => showLearning(run.learning)}) : null,
-    unfinished && !active && !run.suite && !run.learning ? el("button", {className: "primary", textContent: "Continue", disabled: lab.state !== "idle", onclick: async () => {
+    run.job ? el("button", {textContent: "Back to the job", onclick: () => showJob(run.job)}) : null,
+    unfinished && !active && !run.suite && !run.learning && !run.job ? el("button", {className: "primary", textContent: "Continue", disabled: lab.state !== "idle", onclick: async () => {
       try { await act("resume", {id: run.id, ...(limited ? {max_cost_usd: +limit.value} : {})}); } catch (e) { alert(e.message); }
     }}) : null,
-    unfinished && !active && limited && !run.suite && !run.learning ? el("label", {className: "row"}, "with a new limit of $", limit) : null,
-    active || run.learning ? null : el("button", {textContent: "Edit and run again", onclick: () => openForm({...spec})}),
+    unfinished && !active && limited && !run.suite && !run.learning && !run.job ? el("label", {className: "row"}, "with a new limit of $", limit) : null,
+    active || run.learning || run.job ? null : el("button", {textContent: "Edit and run again", onclick: () => openForm({...spec})}),
     el("button", {textContent: "Export", onclick: () => download(`${spec.name} results`, run)}),
-    mine || run.suite || run.learning ? null : el("button", {textContent: "Delete", onclick: async () => {
+    mine || run.suite || run.learning || run.job ? null : el("button", {textContent: "Delete", onclick: async () => {
       if (!confirm("Delete this run and its pictures?")) return;
       try { await act("delete-run", {id: run.id}); } catch (e) { return alert(e.message); }
       shown = null;
@@ -615,6 +620,99 @@ async function showLearning(id, again) {
   $("lr-skills").replaceChildren(...r.models.flatMap((m) => m.skills.map((s) => el("details", {}, el("summary", {textContent: `${oneName(m.model)}: ${s.name}${s.program ? " (with a program)" : ""}`}),
     el("pre", {textContent: s.note || ""}), s.program ? el("pre", {textContent: s.program}) : null))));
   if (!$("lr-skills").children.length) $("lr-skills").append(el("p", {className: "muted", textContent: "Nothing yet."}));
+}
+
+// ---- jobs: tries, and learns by itself what it can't do ----
+
+$("new-job").addEventListener("click", () => {
+  shown = null;
+  const tasks = library.job_tasks || {}, known = state && state.models || [], learned = library.learned || [];
+  if (!$("j-task").options.length) {
+    $("j-task").replaceChildren(...Object.entries(tasks).map(([k, t]) => new Option(taskName(t.scene, t.target), k)));
+    pickJob();
+  }
+  const before = $("j-model").value;
+  $("j-model").replaceChildren(...known.map((m) => Object.assign(new Option(names(m.model).join(" · "), m.model), {disabled: !m.ready})));
+  if (before) $("j-model").value = before;
+  else { const ready = known.find((m) => m.ready); if (ready) $("j-model").value = ready.model; }
+  $("j-learned").textContent = learned.length ? `So far: ${learned.map((s) => s.name).join(", ")}` : "It hasn't learned any yet.";
+  $("j-library").replaceChildren(...(learned.length ? [el("h3", {textContent: "What it has learned"}),
+    el("p", {className: "muted", textContent: "For the simulator only. A real arm uses only skills that a person approved."}),
+    ...learned.map((s) => el("details", {}, el("summary", {textContent: `${s.name}: ${s.description}`}), el("pre", {textContent: s.note}),
+      el("button", {type: "button", textContent: "Take it out", onclick: async () => {
+        if (!confirm(`Take ${s.name} out of the learned skills? A copy is kept.`)) return;
+        try { await act("forget-skill", {name: s.name}); } catch (e) { return alert(e.message); }
+        await loadLibrary();
+        $("new-job").click();
+      }})))] : []));
+  $("j-error").textContent = known.length ? "" : "Still checking which AIs are signed in. Press New again in a moment.";
+  show("job-form");
+  renderLists();
+  scrollTo(0, 0);
+});
+function pickJob() {
+  const task = library.job_tasks[$("j-task").value];
+  $("j-prompt").value = task.prompt;
+  $("j-fault").replaceChildren(new Option("nothing", ""), ...Object.entries(task.faults).map(([k, text]) => new Option(text, k)));
+}
+$("j-task").addEventListener("change", pickJob);
+$("j-run").addEventListener("click", async () => {
+  $("j-run").disabled = true;
+  $("j-error").textContent = "";
+  try {
+    const {id} = await act("run-job", {job: {task: $("j-task").value, prompt: $("j-prompt").value, model: $("j-model").value, start_empty: $("j-empty").checked,
+      max_cost_usd: +$("j-cost").value, attempts: +$("j-attempts").value, rounds: +$("j-rounds").value, max_trial_usd: +$("j-trial").value,
+      learn_usd: +$("j-learn").value, learn_minutes: +$("j-minutes").value, seed: +$("j-seed").value, fault: $("j-fault").value}});
+    await loadLibrary();
+    await showJob(id);
+  } catch (e) { $("j-error").textContent = e.message; }
+  $("j-run").disabled = false;
+});
+
+async function showJob(id, again) {
+  const next = await call(`job/${id}`);
+  if (again && ($("job-result").hidden || job.id !== id)) return;
+  shown = null;
+  const lab = state ? state.lab : {state: "idle"}, active = lab.state !== "idle" && lab.job === id;
+  const news = !again || JSON.stringify(next) !== JSON.stringify(job) || $("jr-actions").dataset.active !== String(active);
+  job = next;
+  show("job-result");
+  renderLive($("jr-live"), active ? lab.live : []);
+  if (!again) { renderLists(); scrollTo(0, 0); }
+  if (!news) return;
+  $("jr-actions").dataset.active = active;
+  const j = next, spec = j.spec, last = j.rounds[j.rounds.length - 1], status = j.status === "running" && !active ? "paused" : j.status;
+  $("jr-name").textContent = spec.prompt;
+  $("jr-about").textContent = `${names(spec.model).join(" · ")}. Started ${j.started}. So far ${money(j.cost_usd)} of at most ${money(spec.max_cost_usd)}. ` +
+    `Skills at the start: ${j.started_with.join(", ") || "none"}.${spec.fault ? ` Broken on purpose: ${library.job_tasks[spec.task].faults[spec.fault]}.` : ""}`;
+  $("jr-status").className = `verdict ${status === "done" ? "good" : status === "needs a person" ? "error" : ""}`;
+  $("jr-status").textContent = {running: "Working on it", paused: "Paused", done: "Done", "needs a person": "Needs a person"}[status];
+  $("jr-note").textContent = !active ? j.note : last && last.accepted == null ? (last.program ? `Testing its skill without AI: ${last.rows.length} of ${spec.checks} layouts.` : "Practising.") : "Trying the task.";
+  const limit = el("input", {type: "number", min: 0.01, max: 1000, step: "any", value: spec.max_cost_usd, ariaLabel: "Limit for everything in US$", style: "width: 90px"});
+  const goOn = async (more) => { try { await act("resume-job", {id, max_cost_usd: +limit.value, ...more}); } catch (e) { alert(e.message); } };
+  $("jr-actions").replaceChildren(...(active ? [] : [
+    ...(status === "paused" ? [el("button", {className: "primary", textContent: "Continue", onclick: () => goOn()}), el("label", {className: "row"}, "with a limit of $", limit)] : []),
+    ...(status === "needs a person" && j.repairable ? [el("button", {className: "primary", textContent: "I put it right, go on", onclick: () => goOn({repaired: true})})] : []),
+    el("button", {textContent: "Export", onclick: () => download(`${spec.name} job`, j)}),
+    el("button", {textContent: "Delete", onclick: async () => {
+      if (!confirm("Delete this job and its pictures? What it learned stays.")) return;
+      try { await act("delete-job", {id}); } catch (e) { return alert(e.message); }
+      job = null;
+      show("empty");
+      await loadLibrary();
+    }})]));
+  const kinds = {attempt: "Tried", decide: "Decided", practice: "Practised", test: "Tested the skill", done: "Done", "needs a person": "Asks for a person"};
+  $("jr-log").replaceChildren(el("thead", {}, el("tr", {}, ...["Step", "What happened", "Cost", "What really happened (it can't see this)"].map((t) => el("th", {scope: "col", textContent: t})))),
+    el("tbody", {}, ...j.log.map((e) => {
+      const target = e.kind === "attempt" ? j.attempts : e.kind === "practice" ? j.rounds[e.round].practice : null;
+      return el("tr", {}, el("th", {scope: "row"}, target ? el("button", {className: "link", textContent: kinds[e.kind], title: "See every step", onclick: () => showRun(target)}) : kinds[e.kind] || e.kind, el("small", {textContent: e.at})),
+        el("td", {textContent: e.text}), el("td", {textContent: e.cost_usd == null ? "–" : money(e.cost_usd)}),
+        el("td", {textContent: e.truth ? (e.truth === "ok" ? "the task was done" : e.truth) : "–"}));
+    })));
+  if (!j.log.length) $("jr-log").append(el("caption", {textContent: "Nothing yet."}));
+  $("jr-skills").replaceChildren(...j.skills.map((s) => el("details", {}, el("summary", {textContent: `${s.name} (${s.accepted ? "accepted" : "not accepted"})`}),
+    el("pre", {textContent: s.note || ""}), s.program ? el("pre", {textContent: s.program}) : null)));
+  if (!j.skills.length) $("jr-skills").append(el("p", {className: "muted", textContent: "None so far."}));
 }
 
 loadLibrary().then(poll);
