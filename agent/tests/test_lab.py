@@ -609,6 +609,18 @@ def test_a_stacking_job_uses_the_camera_and_goes_on_from_where_the_blocks_are(la
     assert job["tries"][1]["change"]["lying"]["red_block"][:2] == start != later
 
 
+def test_a_job_asks_a_person_when_the_camera_cannot_tell(lab, monkeypatch):
+    """The AI may be right, so this is no failed try and no reason to practise."""
+    server, ask, wait, _ = lab
+    monkeypatch.setattr(co.blocks.StackCheck, "look_at_stack", lambda self: {"result": co.bench.UNKNOWN, "why": "fog"})
+    key = ask("api/do/run-job", {"job": {**JOB, "task": "stack", "model": "claude-code:pupil-tower", "attempts": 1}})["id"]
+    wait(idle, 60)
+    job = ask(f"api/job/{key}")
+    assert (job["status"], job["repairable"], job["rounds"], len(job["tries"])) == ("needs a person", True, [], 1), job["log"]
+    assert "camera can't tell" in job["note"] and job["log"][0]["text"].startswith("Not clear: the AI said done")
+    ask("api/do/delete-job", {"id": key})
+
+
 def test_a_job_pauses_when_the_ai_cannot_work_and_goes_on_later(lab):
     server, ask, wait, _ = lab
     key = ask("api/do/run-job", {"job": {**JOB, "model": BROKEN}})["id"]

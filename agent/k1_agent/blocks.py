@@ -40,6 +40,7 @@ GIVE_UP = 3                             # rounds in a row that didn't work befor
 SETTLE = 0.6                            # s until the arm has really stopped
 ASIDE, VIEW_HEIGHT, VIEW_FAR = 0.035, 0.15, 0.28      # a tower is looked at from above it and from this far to the side, m; no
 #                                         further out than VIEW_FAR, where the wrist can't tilt enough and the fingers get in the way
+TURNS = (0.0, 1.0, -1.0)                # if the camera can't tell, the gripper turns this far (rad) and it looks at the tower's other sides
 GLIDE = 0.03                            # the longest way in or out in one move while a tower may stand there, m
 LOOK_FROM = ((0.28, 0.0, 0.15), (0.235, 0.0, 0.15), (0.24, 0.09, 0.15), (0.24, -0.09, 0.15))    # grip points to find the
 #                                         blocks of a tower from: the fingertips, 20 mm lower, must stay clear of its top
@@ -388,15 +389,15 @@ class StackCheck(BlockPractice):
         if up:
             self.prims.move_joints(up, timeout=6.0)
 
-    def _glide(self, point) -> dict:
-        """Move the grip point to a place at VIEW_HEIGHT, in short parts: on a long way in or out the joints, each at its own
+    def _glide(self, point, roll: float = 0.0) -> dict:
+        """Move the grip point to a place at VIEW_HEIGHT, the gripper turned by `roll`, in short parts: on a long way in or out the joints, each at its own
         pace, would let the fingers dip into a tower."""
         x, y, _ = sc.forward(self._joints, WRIST)["link6"].point(WRIST.grasp_offset)
         start, end = (math.hypot(x, y), math.atan2(y, x)), (math.hypot(*point[:2]), math.atan2(point[1], point[0]))
         parts, moved = max(1, math.ceil(abs(end[0] - start[0]) / GLIDE)), {"ok": False}
         for part in range(1, parts + 1):
             far, turn = (a + (b - a) * part / parts for a, b in zip(start, end))
-            joints = reach(self._joints, (far * math.cos(turn), far * math.sin(turn), VIEW_HEIGHT))
+            joints = reach(self._joints, (far * math.cos(turn), far * math.sin(turn), VIEW_HEIGHT), roll)
             if joints is None:
                 return {"ok": False}
             moved = self.prims.move_joints(joints, timeout=6.0)
@@ -438,28 +439,39 @@ class StackCheck(BlockPractice):
         return found
 
     def look_at_stack(self) -> dict:
-        rough = self._find_all().get(self.color)
+        """The answer of the first pair of views that can tell, or the first one's "can't tell"."""
+        rough, answers = self._find_all().get(self.color), []
+        for roll in TURNS:
+            answer, rough = self._look_from_two_places(rough, roll)
+            if answer["result"] != UNKNOWN:
+                return answer
+            answers.append(answer)
+        return answers[0]
+
+    def _look_from_two_places(self, rough: dict | None, roll: float) -> tuple[dict, dict | None]:
+        """What two views of the tower say, with the gripper turned by `roll`, and where the top block is."""
         views = []
         for aside in (0.0, 0.0, ASIDE):         # the first one is only to get it into the middle of the picture
             if rough is None or "x" not in rough:
-                return {"result": UNKNOWN, "why": f"the camera doesn't see the {self.color} block"}
+                return {"result": UNKNOWN, "why": f"the camera doesn't see the {self.color} block"}, rough
             far, turn = min(math.hypot(rough["x"], rough["y"]), VIEW_FAR), math.atan2(rough["y"], rough["x"])
             turn -= math.copysign(aside / far, turn)            # towards the middle, where there is always room
-            if not self._glide((far * math.cos(turn), far * math.sin(turn)))["ok"]:
-                return {"result": UNKNOWN, "why": f"the arm can't get to where it would see the {self.color} block"}
+            if not self._glide((far * math.cos(turn), far * math.sin(turn)), roll)["ok"]:
+                return {"result": UNKNOWN, "why": f"the arm can't get to where it would see the {self.color} block"}, rough
             self._see()
             view = self._levels(self.color)
             best = self._better(view)
             view["below"] = colors_below(self._image, self._joints, best, best["level"] * SIZE) if "x" in best and best["level"] else []
-            rough = rough if views else best
+            rough = rough if views else best if "x" in best else rough
             views.append(view)
         self.views = views[1:]
-        return judge_stack(self.views, self.order)
+        return judge_stack(self.views, self.order), rough
 
-    def tidy(self):
-        """If the gripper still holds something, put it down where there is the most room."""
+    def tidy(self) -> bool:
+        """If the gripper still holds something, put it down where there is the most room. Did it?"""
         self._see()
-        if self._fingers is not None and EMPTY < self._fingers < OPEN:
+        holds = self._fingers is not None and EMPTY < self._fingers < OPEN
+        if holds:
             standing = [(look["x"], look["y"]) for look in self._find_all().values() if on_table(look)]
             x, y = max(((x, y) for x in np.linspace(*REACH_X, 5) for y in np.linspace(-0.1, 0.1, 9)),
                        key=lambda spot: min((math.dist(spot, other) for other in standing), default=-abs(spot[1])))
@@ -468,6 +480,7 @@ class StackCheck(BlockPractice):
             self.prims.set_gripper(1.0)
             self._over(x, y, ABOVE, 0.0)
             self._rise()
+        return holds
 
     def missing(self) -> str:
         """What keeps an AI from starting: a block that isn't there or that the arm can't reach. "" if all is well. Blocks

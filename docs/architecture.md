@@ -40,9 +40,9 @@ An AI sometimes says "done" when it isn't, so each task has a second opinion tha
 | **Before starting** | The console is alive, and nothing restarts by itself | All blocks are there and within reach |
 | **After a failed try** | Starts over, with the board in the same place | Puts down what the gripper still holds, and goes on from where the blocks are |
 
-If the witness can't tell, it counts as not done. The code: `Console` and `Camera` in [`coordinator.py`](../agent/k1_agent/lab/coordinator.py), and `StackCheck` in [`blocks.py`](../agent/k1_agent/blocks.py).
+If the camera can't tell, it looks again from two other sides. If it still can't, and the AI says it is done, that is not counted as a failed try: the job asks a person to look, because practising wouldn't help if the AI is right. If the console shows nothing, the press counts as not done. The code: `Console` and `Camera` in [`coordinator.py`](../agent/k1_agent/lab/coordinator.py), and `StackCheck` in [`blocks.py`](../agent/k1_agent/blocks.py).
 
-**How good is the camera check?** In the simulator, on 75 layouts with stacks and towers, it confirmed 23 of 24 correct ones (the other was "can't tell") and none of the 51 wrong ones, including towers in the wrong order. One known gap: a block that balances more than 15 mm off centre can still stand, so the camera may confirm what the Lab's rule calls a miss.
+**How good is the camera check?** In the simulator, on 143 three-block towers put there without AI, it confirmed all 76 correct ones (7 of them only from another side) and none of the 67 wrong ones, such as towers in the wrong order or a red block on two others side by side. If the red block is buried under another one, it may answer "can't tell". One known gap: a block that balances more than 15 mm off centre can still stand, so the camera may confirm what the Lab's rule calls a miss.
 
 The arm looks from high enough not to touch what it checks. An early version knocked the tower over.
 
@@ -55,7 +55,7 @@ In the Lab (`k1-agent lab`), press **New** next to **Jobs**, pick a job, the AI 
 | It ends as | When |
 |---|---|
 | **Done** | The AI says so, and the witness confirms it |
-| **Needs a person** | Something looks broken or is out of reach; or the practice sessions gave no good skill; or two accepted skills in a row kept failing on this bench |
+| **Needs a person** | Something looks broken or is out of reach; or the AI says it is done and the camera can't tell; or the practice sessions gave no good skill; or two accepted skills in a row kept failing on this bench |
 | **Paused** | You pressed Stop, a limit was reached, or the AI couldn't work |
 
 **When an accepted skill keeps failing**, whoever practises gets that skill and what the AIs reported, and writes a better one. If that one passes its test and fails on the bench too, the bench is probably different from the simulator, so a person is asked.

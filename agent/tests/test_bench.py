@@ -217,6 +217,19 @@ def test_a_tower_counts_only_in_the_right_order():
             assert tr.judge(sim.world, spec)["ok"] == (expected == b.WORKED)
 
 
+def test_a_tower_whose_lowest_block_hides_is_seen_from_another_side():
+    """An AI really built this one, and the first two views don't show the green block."""
+    lying = {"green_block": [0.2364, -0.10051, 0.01489, 0.98885, 0.00133, 0.00187, -0.14892],
+             "blue_block": [0.24685, -0.10685, 0.04481, 0.94676, 0.00126, 0.00292, -0.32192],
+             "red_block": [0.24569, -0.11343, 0.07478, 0.96538, 0.00154, 0.00284, -0.26081]}
+    with PhysicsSim(scene="tower") as sim, K1Client(sim.url, sim.token) as client:
+        sim.reset(PHYSICS_POSES["overview"]["joints"], change={"lying": lying})
+        client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=client.state_seq)
+        look = bl.StackCheck(Primitives(client, allow_motion=True, max_steps=1000), ("green", "blue", "red"))
+        first, _ = look._look_from_two_places(look._find_all()["red"], 0.0)
+        assert first["result"] == b.UNKNOWN and look.look_at_stack()["result"] == b.WORKED
+
+
 def test_a_pick_needs_both_witnesses():
     table = {"seen": True, "pixel": [300, 100], "off": 0.4, "x": 0.3, "y": 0.0}
     held, gone = {"seen": True, "pixel": [285, 280], "off": 30.0}, {"seen": False}

@@ -189,11 +189,13 @@ class Camera:
 
     def after(self) -> dict:
         found = self.look.look_at_stack()
-        confirmed = found["result"] == bench.WORKED
-        if not confirmed:
-            self.look.tidy()
+        if found["result"] != bench.WORKED:
+            held = self.look.tidy()
             time.sleep(1.0)                     # until nothing rolls or falls any more
-        return {"confirmed": confirmed, "saw": f"the camera check says: {found['why']}", "setup": "", "lying": self.worker.sim.lying()}
+            if held and found["result"] == bench.UNKNOWN:           # now nothing is in the way of the camera
+                found = self.look.look_at_stack()
+        return {"confirmed": found["result"] == bench.WORKED, "unsure": found["result"] == bench.UNKNOWN,
+                "saw": f"the camera check says: {found['why']}", "setup": "", "lying": self.worker.sim.lying()}
 
 
 class Job:
@@ -303,9 +305,12 @@ class Job:
             found = witness.after()
         finally:
             self.lab.close_workers()
+        unsure = found.pop("unsure", False)
         row.update(done=bool(row["claimed"]) and found["confirmed"], **found)
+        if unsure and row["claimed"]:           # not a failure of the AI: it may well be right
+            row["setup"] = "the AI says it is done, but the camera can't tell. Please look: if it is done, nothing more is needed"
         self.store.add_row(run, row)
-        self.say("attempt", f"{'Worked' if row['done'] else 'Failed'}: {told(row)}, and {row['saw']}.",
+        self.say("attempt", f"{'Worked' if row['done'] else 'Not clear' if unsure and row['claimed'] else 'Failed'}: {told(row)}, and {row['saw']}.",
                  trial=trial, truth=row["outcome"], cost_usd=row["cost_usd"])
         if not row["setup"]:
             return None
