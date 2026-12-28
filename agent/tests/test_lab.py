@@ -523,6 +523,14 @@ def test_what_the_board_says_about_its_setup():
     assert "stopped responding" in co.setup_after(lines(boot), lines(fine)) and "silent" in co.setup_after(lines(boot), [])
 
 
+def test_a_job_tells_a_cut_off_attempt_from_one_that_gave_up():
+    def told(claimed, reason):
+        return co.told({"claimed": claimed, "reason": reason})
+    assert (told(True, "done"), told(False, "done")) == ("the AI said done", "the AI said not done")
+    assert "cut off at its spending limit" in told(False, "budget") and "time ran out" in told(False, "timeout")
+    assert "turns ran out" in told(False, "max_turns") and "without saying" in told(False, "no_done")
+
+
 JOB = {"task": "two-buttons", "vary": {}, "max_trial_usd": 0.3, "learn_usd": 1, "max_cost_usd": 4, "checks": 5, "attempts": 1}
 
 

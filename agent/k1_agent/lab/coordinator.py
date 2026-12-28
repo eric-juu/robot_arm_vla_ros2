@@ -120,6 +120,16 @@ def reported(lines: list[dict]) -> list[str]:
     return [name for line in lines for name in bench.heard({line["port"]: [line["text"]]})]
 
 
+def told(row: dict) -> str:
+    """How an attempt ended for the AI. One that was cut off never got to say anything about the task."""
+    cut = {"budget": "at its spending limit", "timeout": "when its time ran out", "max_turns": "when its turns ran out"}
+    if row["claimed"]:
+        return "the AI said done"
+    if row.get("reason") in cut:
+        return f"the AI was cut off {cut[row['reason']]}, before it said whether it was done"
+    return "the AI ended without saying whether it was done" if row.get("reason") == "no_done" else "the AI said not done"
+
+
 def setup_before(lines: list[dict]) -> str:
     """What is wrong with the board while nobody has touched it yet, from what it printed in the last seconds, or ""."""
     if not any(bench.alive([line["text"]]) for line in lines):
@@ -295,7 +305,7 @@ class Job:
             self.lab.close_workers()
         row.update(done=bool(row["claimed"]) and found["confirmed"], **found)
         self.store.add_row(run, row)
-        self.say("attempt", f"{'Worked' if row['done'] else 'Failed'}: the AI said {'done' if row['claimed'] else 'not done'}, and {row['saw']}.",
+        self.say("attempt", f"{'Worked' if row['done'] else 'Failed'}: {told(row)}, and {row['saw']}.",
                  trial=trial, truth=row["outcome"], cost_usd=row["cost_usd"])
         if not row["setup"]:
             return None
