@@ -74,7 +74,7 @@ class LabServer:
 
     def start_job(self, data: dict) -> dict:
         spec = co.check(data.get("job"))
-        self._check_ready([spec["model"]])
+        self._check_ready([spec["model"], spec["teacher"]])
         return {"id": self.lab.run_job(spec)}
 
     def _check_ready(self, models: list[str]):

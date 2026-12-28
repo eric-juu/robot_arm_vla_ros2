@@ -4,7 +4,11 @@ Jobs: from an instruction to a finished task, without a person, in the simulator
     an AI tries -> it works: done
                 -> it keeps failing: an AI practises and writes a skill -> the skill passes a test without AI: try again
                                                                         -> it doesn't: practise once more
+                -> it had a skill that passed: practise again with what went wrong, once
                 -> the board or the setup looks broken, or nothing helps: ask a person
+
+One AI may do the work and another one practise (`model` and `teacher`): a skill that a strong model worked out can be used
+by a cheap one.
 
 The coordinator is this code, not an AI, so what happens next always follows the rules below. It decides from what a
 real bench would know: whether the AI says it is done, and a witness, which is what the board printed (Console) or
@@ -16,8 +20,9 @@ happen in the simulator on a real bench too.
                         and in order; or two views show the blocks standing on each other in the right order
     practise            `attempts` failures in a row, and nothing wrong with the setup
     accept a skill      its program does the task on ACCEPT of `checks` new layouts, without one false "done"
-    ask a person        the setup looks broken; or an accepted skill keeps failing here though it passed its test;
-                        or `rounds` practice sessions gave no skill that passes
+    practise again      an accepted skill failed `attempts` times in a row here: whoever practises gets the reports
+    ask a person        the setup looks broken; or skills keep failing here though REPAIRED of them passed the test;
+                        or `rounds` practice sessions weren't enough
 
 Accepted skills go to the library of learned skills (Store.learned), which only jobs in the simulator read. They never
 enter agent/skills, so nothing that a person hasn't approved can reach a real arm.
@@ -41,8 +46,9 @@ AWAY = "blue_away"
 TASKS = {"two-buttons": sophia.FAULTS, "stack": {AWAY: "the blue block lies out of reach"},
          "tower": {AWAY: "the blue block lies out of reach"}}
 ACCEPT = 0.9
+REPAIRED = 2                    # so many accepted skills failing in one job: then it is probably the bench, not the skill
 # name: (default, lowest, highest)
-LIMITS = {"attempts": (2, 1, 5), "rounds": (2, 1, 5), "checks": (20, 5, 100), "practice_seed": (11, 1, 90),
+LIMITS = {"attempts": (2, 1, 5), "rounds": (3, 1, 5), "checks": (20, 5, 100), "practice_seed": (11, 1, 90),
           "learn_usd": (8.0, 0.5, 100), "learn_minutes": (60, 1, 240)}
 RUNNING, PAUSED, DONE, PERSON = "running", "paused", "done", "needs a person"
 
@@ -88,12 +94,15 @@ def check(spec: dict) -> dict:
                       "models": [spec.get("model")], "trials": clean["attempts"] * (clean["rounds"] + 1)})
     if spec["model"] in tr.BASELINES:
         raise tr.ExperimentError("saved poses and perfect sight can't learn; choose an AI model")
+    teacher = spec.get("teacher") or spec["model"]
+    if teacher in tr.BASELINES or not isinstance(teacher, str) or not tr.MODEL.match(teacher):
+        raise tr.ExperimentError(f"{teacher!r} can't practise; choose an AI model")
     if tries["seed"] < 100:
         raise tr.ExperimentError("seeds up to 99 are for practice; take a higher one for the job")
     if tries["max_cost_usd"] < tries["max_trial_usd"]:
         raise tr.ExperimentError("the spending limit is less than one attempt may cost")
     keep = ("name", "scene", "target", "vary", "seed", "prompt", "max_trial_usd", "max_cost_usd")
-    return {"version": VERSION, "task": spec["task"], "model": spec["model"], **{k: tries[k] for k in keep}, **clean,
+    return {"version": VERSION, "task": spec["task"], "model": spec["model"], "teacher": teacher, **{k: tries[k] for k in keep}, **clean,
             "fault": fault, "start_empty": bool(spec.get("start_empty"))}
 
 
@@ -185,6 +194,7 @@ class Job:
         self.lab, self.store, self.key = lab, lab.store, key
         self.spec = self.store.job(key)["spec"]
         self.model, target = self.spec["model"], self.spec["target"]
+        self.teacher = self.spec.get("teacher") or self.model           # jobs from before there were two
         self.wanted = tr.STACKS.get(target) or tr.buttons(target)
 
     def about(self) -> dict:
@@ -232,16 +242,19 @@ class Job:
                 return DONE, f"The task is done: the AI says so, and {tried[-1]['saw']}."
             if len(tried) < self.spec["attempts"]:
                 return self._attempt(len(rounds))
-            if now:
-                return PERSON, (f"The skill {now['program']} passed its test in practice but failed here {len(tried)} times in a row. "
+            if now and (len(rounds) >= self.spec["rounds"] or sum(bool(r["accepted"]) for r in rounds) >= REPAIRED):
+                return PERSON, (f"The skill {now['program']} passed its test in practice but failed here {len(tried)} times in a row"
+                                f"{', and so did the one before it' if sum(bool(r['accepted']) for r in rounds) > 1 else ''}. "
                                 "Something about this bench is probably different: please look at it.")
         if len(rounds) >= self.spec["rounds"]:
-            return PERSON, f"{len(rounds)} practice sessions gave no skill that passes the test. This needs a person, or a better model."
+            return PERSON, (f"{len(rounds)} practice sessions gave no skill that passes the test"
+                            f"{' and works here' if any(r['accepted'] for r in rounds) else ''}. This needs a person, or a better model.")
         reserve = self.spec["attempts"] * self.spec["max_trial_usd"]
         if self.left() - reserve < ln.LEAST_USD:
             return PAUSED, f"too little is left of the spending limit of ${self.spec['max_cost_usd']:g} for practice"
         self.say("decide", f"Failed {self.spec['attempts']} times and nothing looks broken, so an ability is missing. Starting practice."
-                 if not now else "The skill isn't good enough. Practising once more.")
+                 if not now else "The skill isn't good enough. Practising once more." if not now["accepted"] else
+                 f"The skill {now['program']} passed its test but failed here {self.spec['attempts']} times. Practising again with what went wrong.")
         self.store.add_round(self.key)
         return None
 
@@ -298,7 +311,7 @@ class Job:
         session = next((r for r in self.store.rows(turn["practice"]) if not r.get("error")), None)
         if session is None:
             return self._practise(about, index)
-        folder = os.path.join(self.store.trial_dir(turn["practice"], self.model, 0), "skills", "pending")
+        folder = os.path.join(self.store.trial_dir(turn["practice"], self.teacher, 0), "skills", "pending")
         name = ln.newest_program(folder, session["skills"])
         if name is None:
             self.store.update_round(self.key, index, accepted=False)
@@ -321,6 +334,7 @@ class Job:
         if budget < ln.LEAST_USD:
             return PAUSED, f"too little is left of the spending limit of ${spec['max_cost_usd']:g} for practice"
         failed = [r for r in rows if not r.get("error") and not r["done"] and not r["setup"]]
+        failed = [r for r in failed if r["round"] == failed[-1]["round"]]       # with the newest skill; the older ones it was made from
         extra = WHY.format(failed=f"{len(failed)} times", checks=spec["checks"], need=needed(spec["checks"]),
                            reports="\n".join(f"- {r['said'] or '(nothing)'} Afterwards {r['saw']}." for r in failed))
         known = os.path.join(self.store.run_dir(run), "known")          # what it may start from
@@ -328,20 +342,23 @@ class Job:
         shutil.copytree(os.path.join(self.store.run_dir(about["attempts"]), "skills"), known)
         if index:
             last = about["rounds"][index - 1]
-            folder = os.path.join(self.store.trial_dir(last["practice"], self.model, 0), "skills", "pending")
+            folder = os.path.join(self.store.trial_dir(last["practice"], self.teacher, 0), "skills", "pending")
             if os.path.isdir(folder):
                 shutil.copytree(folder, known, dirs_exist_ok=True)
             if last["rows"]:
                 missed = [f"{r['outcome']} (the program said {r['said']})" for r in last["rows"] if not r["ok"]]
-                extra += AGAIN.format(name=last["program"], result=f"Its program did the task on only {len(last['rows']) - len(missed)} of "
-                                      f"{len(last['rows'])} new layouts. The others: {'; '.join(missed[:10])}.")
+                others = f" The others: {'; '.join(missed[:10])}." if missed else ""
+                extra += AGAIN.format(name=last["program"], result=f"Its program did the task on {'' if last['accepted'] else 'only '}"
+                                      f"{len(last['rows']) - len(missed)} of {len(last['rows'])} new layouts.{others}"
+                                      f"{' But the AIs that failed on the bench had it.' if last['accepted'] else ''}")
         elif SkillLibrary(known).list():
             extra += AGAIN.format(name=" and ".join(s["name"] for s in SkillLibrary(known).list()),
                                   result="The AIs that failed had it.")
         rows = []
 
         def work(worker):
-            rows.append(ln.practise(self.lab, {**spec, "practice_seed": spec["practice_seed"] + index}, run, worker, self.model, budget, extra, known))
+            rows.append(ln.practise(self.lab, {**spec, "practice_seed": spec["practice_seed"] + index}, run, worker, self.teacher, budget, extra,
+                                    known))
 
         broken = ln.on_workers(self.lab, spec["scene"], 1, work)
         if not rows:
@@ -370,7 +387,7 @@ class Job:
                     if not waiting:
                         return
                     trial = waiting.pop(0)
-                row = ln.program_try(self.lab, spec, turn["practice"], worker, self.model, code, trial)
+                row = ln.program_try(self.lab, spec, turn["practice"], worker, self.teacher, code, trial)
                 if row is None:
                     return
                 with lock:
@@ -385,7 +402,7 @@ class Job:
         library = SkillLibrary(os.path.dirname(folder))
         meta, body = parse(library.read(name, pending=True))
         meta = {**meta, "name": name, "status": "accepted by rule, for the simulator only",
-                "tested": {"simulator": tested, "real arm": "not yet"}, "learned": {"job": self.key, "by": self.model}}
+                "tested": {"simulator": tested, "real arm": "not yet"}, "learned": {"job": self.key, "by": self.teacher}}
         code = library.read_code(name, pending=True)
         self.store.learn(name, meta, body, code)
         self.store.write_skill(os.path.join(self.store.run_dir(self.about()["attempts"]), "skills"), name, meta, body, code)

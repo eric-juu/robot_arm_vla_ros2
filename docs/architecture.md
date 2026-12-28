@@ -20,13 +20,14 @@ flowchart TD
     I -- "fails again" --> P
     I -- passes --> J[6. Skill joins the learned skills]
     J --> B
-    B -- "accepted skill keeps failing" --> P
+    B -- "accepted skill keeps failing" --> H
+    B -- "a second accepted skill fails too" --> P
 ```
 
 Who does what:
 
 - **The coordinator** decides what happens next. It is ordinary code with fixed rules, not an AI ([`coordinator.py`](../agent/k1_agent/lab/coordinator.py)).
-- **The AI** does the task, practises and writes the skill.
+- **The AI** does the task, practises and writes the skill. These can be two different ones: a strong model that practises, and a cheaper one that does the daily work with the skill.
 - **The simulator** is the judge in practice and in the skill's test. In the job itself the coordinator never asks it: it uses only what a real bench would know. What really happened is written beside each decision, so you can check the coordinator.
 
 ## The witness: who confirms the result
@@ -47,15 +48,17 @@ The arm looks from high enough not to touch what it checks. An early version kno
 
 ## Running a job
 
-In the Lab (`k1-agent lab`), press **New** next to **Jobs**, pick a job and an AI, and press Start.
+In the Lab (`k1-agent lab`), press **New** next to **Jobs**, pick a job, the AI that does it and the AI that practises (or "the same AI"), and press Start.
 
 **It uses up your plan's limits**, up to the spending limit of the job. If your plan's limit is reached, the job pauses, and **Continue** goes on where it was.
 
 | It ends as | When |
 |---|---|
 | **Done** | The AI says so, and the witness confirms it |
-| **Needs a person** | Something looks broken or is out of reach; or the practice sessions gave no good skill; or an accepted skill keeps failing on this bench |
+| **Needs a person** | Something looks broken or is out of reach; or the practice sessions gave no good skill; or two accepted skills in a row kept failing on this bench |
 | **Paused** | You pressed Stop, a limit was reached, or the AI couldn't work |
+
+**When an accepted skill keeps failing**, whoever practises gets that skill and what the AIs reported, and writes a better one. If that one passes its test and fails on the bench too, the bench is probably different from the simulator, so a person is asked.
 
 To see how it handles a problem, break something under **More settings**.
 
@@ -72,7 +75,7 @@ To see how it handles a problem, break something under **More settings**.
 | Practise and write a skill | All three | Never: practice stays in the simulator |
 | Accept a skill | By rule, for the simulator | A person |
 
-What the coordinator can't tell: a missed press from a button or chip that is dead. It then practises once for nothing, and asks a person when the skill that passed its test still fails on the board.
+What the coordinator can't tell: a missed press from a button or chip that is dead. It then practises twice for nothing, and asks a person when the second skill that passed its test still fails on the board.
 
 ## The parts
 

@@ -97,7 +97,7 @@ function renderLists() {
     r.id === onShow, () => r.isSuite ? showSuite(r.id) : showRun(r.id))));
   $("learnings").replaceChildren(...(library.learnings || []).map((r) => item(r.name, `${r.started}, ${r.finished ? "finished" : "not finished"}`,
     !$("learning-result").hidden && !!learning && learning.id === r.id, () => showLearning(r.id))));
-  $("jobs").replaceChildren(...(library.jobs || []).map((j) => item(j.name, `${j.started}, ${oneName(j.model)}, ${j.status}`,
+  $("jobs").replaceChildren(...(library.jobs || []).map((j) => item(j.name, `${j.started}, ${oneName(j.model)}${j.teacher && j.teacher !== j.model ? ` with ${oneName(j.teacher)}` : ""}, ${j.status}`,
     !$("job-result").hidden && !!job && job.id === j.id, () => showJob(j.id))));
   $("benches").replaceChildren(...library.benches.map((b) => item(benchName(b), `${b.started}, ${b.status}`,
     !$("bench-result").hidden && !!benchRun && benchRun.id === b.id, () => showBench(b.id))));
@@ -632,8 +632,11 @@ $("new-job").addEventListener("click", () => {
     $("j-task").replaceChildren(...Object.entries(tasks).map(([k, t]) => new Option(taskName(t.scene, t.target), k)));
     pickJob();
   }
-  const before = $("j-model").value;
-  $("j-model").replaceChildren(...known.map((m) => Object.assign(new Option(names(m.model).join(" · "), m.model), {disabled: !m.ready})));
+  const choices = () => known.map((m) => Object.assign(new Option(names(m.model).join(" · "), m.model), {disabled: !m.ready}));
+  const before = $("j-model").value, teacher = $("j-teacher").value;
+  $("j-model").replaceChildren(...choices());
+  $("j-teacher").replaceChildren(new Option("the same AI", ""), ...choices());
+  $("j-teacher").value = teacher;
   if (before) $("j-model").value = before;
   else { const ready = known.find((m) => m.ready); if (ready) $("j-model").value = ready.model; }
   $("j-learned").textContent = learned.length ? `So far: ${learned.map((s) => s.name).join(", ")}` : "It hasn't learned any yet.";
@@ -661,7 +664,7 @@ $("j-run").addEventListener("click", async () => {
   $("j-run").disabled = true;
   $("j-error").textContent = "";
   try {
-    const {id} = await act("run-job", {job: {task: $("j-task").value, prompt: $("j-prompt").value, model: $("j-model").value, start_empty: $("j-empty").checked,
+    const {id} = await act("run-job", {job: {task: $("j-task").value, prompt: $("j-prompt").value, model: $("j-model").value, teacher: $("j-teacher").value, start_empty: $("j-empty").checked,
       max_cost_usd: +$("j-cost").value, attempts: +$("j-attempts").value, rounds: +$("j-rounds").value, max_trial_usd: +$("j-trial").value,
       learn_usd: +$("j-learn").value, learn_minutes: +$("j-minutes").value, seed: +$("j-seed").value, fault: $("j-fault").value}});
     await loadLibrary();
@@ -684,7 +687,8 @@ async function showJob(id, again) {
   $("jr-actions").dataset.active = active;
   const j = next, spec = j.spec, last = j.rounds[j.rounds.length - 1], status = j.status === "running" && !active ? "paused" : j.status;
   $("jr-name").textContent = spec.prompt;
-  $("jr-about").textContent = `${names(spec.model).join(" · ")}. Started ${j.started}. So far ${money(j.cost_usd)} of at most ${money(spec.max_cost_usd)}. ` +
+  const other = spec.teacher && spec.teacher !== spec.model ? `, and ${names(spec.teacher).join(" · ")} practises` : "";
+  $("jr-about").textContent = `${names(spec.model).join(" · ")}${other ? " does the job" : ""}${other}. Started ${j.started}. So far ${money(j.cost_usd)} of at most ${money(spec.max_cost_usd)}. ` +
     `Skills at the start: ${j.started_with.join(", ") || "none"}.${spec.fault ? ` Broken on purpose: ${library.job_tasks[spec.task].faults[spec.fault]}.` : ""}`;
   $("jr-status").className = `verdict ${status === "done" ? "good" : status === "needs a person" ? "error" : ""}`;
   $("jr-status").textContent = {running: "Working on it", paused: "Paused", done: "Done", "needs a person": "Needs a person"}[status];

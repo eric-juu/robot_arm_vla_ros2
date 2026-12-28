@@ -351,7 +351,7 @@ class Store:
         about = self.job(key)
         spec, number = about["spec"], len(about["rounds"])
         run = self.new_run({**self.run(about["attempts"])["experiment"], "name": f"{spec['name'][:50]}: practice {number + 1}", "trials": 1,
-                            "seed": spec["practice_seed"] + number}, about["versions"], job=key)
+                            "models": [spec.get("teacher") or spec["model"]], "seed": spec["practice_seed"] + number}, about["versions"], job=key)
         self.update_job(key, rounds=[*about["rounds"], {"practice": run, "program": None, "rows": [], "accepted": None}])
 
     def update_round(self, key: str, index: int, **changes):
@@ -377,7 +377,8 @@ class Store:
         for name in sorted(os.listdir(os.path.join(self.folder, "jobs")), reverse=True):
             try:
                 about = self.job(name.removesuffix(".json"))
-                found.append({k: about[k] for k in ("id", "started", "status")} | {"name": about["spec"]["name"], "model": about["spec"]["model"]})
+                found.append({k: about[k] for k in ("id", "started", "status")} | {"name": about["spec"]["name"], "model": about["spec"]["model"],
+                                                                                "teacher": about["spec"].get("teacher")})
             except (ValueError, OSError, KeyError):
                 continue
         return found

@@ -55,7 +55,7 @@ if model.startswith("pupil"):
         tools = make_toolbox(config, flags, client, Trace(config["runs_dir"], "mcp"))
         skills = [s["name"] for s in tools.skills.list()]
         if "practice" in config:
-            assert (skills == [] or model == "pupil-slow") and "practice_check" in tools.available() and "k1.go_pose" in args[args.index("-p") + 1]
+            assert skills in ([], ["both"]) and "practice_check" in tools.available() and "k1.go_pose" in args[args.index("-p") + 1]
             assert tools.call("practice_check", {})[0]["what_happened"] == "missed"
             bad = tools.call("practice_program", {"code": "def run(k1): return k1.go_home()", "layouts": 1})[0]["tries"]
             assert [t["task_done"] for t in bad] == [False]
@@ -506,7 +506,8 @@ def test_a_tower_job_notices_a_missing_block(lab):
 def test_job_specs_are_checked():
     spec = co.check({"task": "two-buttons", "model": GOOD})
     assert (spec["target"], spec["attempts"], spec["checks"], co.needed(20)) == ("rst+sw1", 2, 20, 18) and co.check(spec) == spec
-    for wrong in ({"task": "tea"}, {"fault": "blue_away"}, {"model": "exact"}, {"model": None}, {"seed": 7}, {"attempts": 0}, {"fault": "haunted"}, {"max_cost_usd": 0.5},
+    assert spec["teacher"] == GOOD and co.check({**spec, "teacher": LIAR})["teacher"] == LIAR
+    for wrong in ({"teacher": "taught"}, {"teacher": "me"}, {"teacher": 1}, {"task": "tea"}, {"fault": "blue_away"}, {"model": "exact"}, {"model": None}, {"seed": 7}, {"attempts": 0}, {"fault": "haunted"}, {"max_cost_usd": 0.5},
                   {"rounds": True}):
         with pytest.raises(tr.ExperimentError):
             co.check({**spec, **wrong})
@@ -550,6 +551,27 @@ def test_a_job_learns_what_it_cannot_do_and_the_next_one_knows_it(lab):
     assert [j["id"] for j in ask("api/library")["jobs"]] == [again] and len(ask("api/library")["learned"]) == 1
     ask("api/do/forget-skill", {"name": "both"})
     assert ask("api/library")["learned"] == [] and len(os.listdir(os.path.join(server.store.learned_dir, "old"))) == 2
+
+
+def test_a_skill_that_fails_on_the_bench_goes_back_to_practice_once(lab):
+    """One AI works and never uses the skill, another one practises. Its skill passes the test twice and still fails here."""
+    server, ask, wait, _ = lab
+    assert ask("api/do/run-job", {"job": {**JOB, "model": LIAR, "teacher": "exact"}})[0] == 400
+    key = ask("api/do/run-job", {"job": {**JOB, "model": LIAR, "teacher": "claude-code:pupil", "start_empty": True, "rounds": 5}})["id"]
+    assert not wait(idle, 200)["lab"].get("error")
+    job = ask(f"api/job/{key}")
+    assert [e["kind"] for e in job["log"]] == ["attempt", "decide", "practice", "test"] * 2 + ["attempt", "needs a person"], job["log"]
+    assert "Practising again" in job["log"][5]["text"] and "so did the one before" in job["note"] and not job["repairable"]
+    assert [r["accepted"] for r in job["rounds"]] == [True, True] and [t["round"] for t in job["tries"]] == [0, 1, 2]
+    assert {t["model"] for t in job["tries"]} == {LIAR} and job["cost_usd"] == pytest.approx(1.9)
+    practice = server.store.rows(job["rounds"][1]["practice"])
+    assert practice[0]["model"] == "claude-code:pupil" and "job: " in server.store.learned()[0]["note"]
+    folder = server.store.trial_dir(job["rounds"][1]["practice"], "claude-code:pupil", 0)
+    said = "".join(open(os.path.join(d, f), encoding="utf-8").read() for d, _, files in os.walk(folder) for f in files if f == "trace.jsonl")
+    assert "failed 1 times" in said and "5 of 5 new layouts" in said and "AIs that failed on the bench had it" in said
+    entry = next(j for j in ask("api/library")["jobs"] if j["id"] == key)
+    assert (entry["model"], entry["teacher"]) == (LIAR, "claude-code:pupil")
+    ask("api/do/forget-skill", {"name": "both"})
 
 
 def test_a_job_asks_for_a_person_when_the_board_is_broken(lab):

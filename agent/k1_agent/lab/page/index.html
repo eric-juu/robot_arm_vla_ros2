@@ -115,17 +115,18 @@
         <li><strong>It tries.</strong> It counts as done only if the AI says so and a separate check confirms it: the board's console for buttons, the camera for blocks.</li>
         <li><strong>If it keeps failing, it practises</strong> in the simulator and writes its own skill.</li>
         <li><strong>The skill is tested</strong> without AI on new layouts, and accepted only if it passes.</li>
-        <li><strong>It goes back to the job</strong> with the new skill. If something looks broken or nothing helps, it asks for a person.</li>
+        <li><strong>It goes back to the job</strong> with the new skill. If that keeps failing too, it practises once more with what went wrong. If something looks broken or nothing helps, it asks for a person.</li>
       </ol>
       <label class="field">Job <select id="j-task"></select></label>
       <label class="field">Instruction <textarea id="j-prompt" rows="3" maxlength="2000"></textarea></label>
-      <label class="field">AI <select id="j-model"></select></label>
+      <label class="field">AI that does the job <select id="j-model"></select></label>
+      <label class="field">AI that practises and writes skills <select id="j-teacher"></select><small class="muted">A stronger model here and a cheaper one above can save cost.</small></label>
       <label class="field">Spending limit, for everything (US$) <input id="j-cost" type="number" min="1" max="1000" step="any" value="15"></label>
       <label class="model"><input id="j-empty" type="checkbox"><span>Start without the skills it learned in earlier jobs<small id="j-learned"></small></span></label>
       <details><summary>More settings</summary>
         <div class="fields">
           <label class="field">Failures in a row before it practises <input id="j-attempts" type="number" min="1" max="5" value="2"></label>
-          <label class="field">Practice sessions, at most <input id="j-rounds" type="number" min="1" max="5" value="2"></label>
+          <label class="field">Practice sessions, at most <input id="j-rounds" type="number" min="1" max="5" value="3"></label>
           <label class="field">Most an attempt may cost (US$) <input id="j-trial" type="number" min="0.1" max="100" step="any" value="1"></label>
           <label class="field">Most a practice session may cost (US$) <input id="j-learn" type="number" min="0.5" max="100" step="any" value="8"></label>
           <label class="field">Practice time (minutes) <input id="j-minutes" type="number" min="1" max="240" value="60"></label>
