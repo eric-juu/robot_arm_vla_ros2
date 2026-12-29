@@ -19,7 +19,7 @@ ros2/k1_description: URDF → /tf      ros2/k1_examples: ROS clients      cloudf
 | [`ros2/k1_web`](ros2/k1_web/README.md) | Browser control with the live camera, the safety layer, `FollowJointTrajectory` / `GripperCommand`, the bringup launch file |
 | [`ros2/k1_examples`](ros2/k1_examples/README.md) | `ros2 run k1_examples move/gripper/zero/demo`, and a client class |
 | [`agent`](agent/README.md) | The AI agent (`k1-agent`), its MCP server, the simulator (`k1-agent sim`), the Lab for comparing models (`k1-agent lab`), and the model evaluation ([`agent/evals`](agent/evals/README.md)) |
-| [`showcase`](showcase) | The public page: how the arm learned to build a tower, and the simulator in the visitor's browser, without AI |
+| [`showcase`](showcase) | The public page: the simulator in the visitor's browser, without AI, and how the agents learn |
 
 Everything runs on the Linux PC the arm is plugged into (Ubuntu 24.04 + ROS 2 Jazzy, or 22.04 + Humble). Any other device only needs a browser. The agent and its evaluation also run on any computer, Windows included.
 

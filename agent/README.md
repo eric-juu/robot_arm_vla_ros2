@@ -49,7 +49,7 @@ The simulator uses MuJoCo physics: motors with limited strength that sag under l
 
 ### The public showcase
 
-`k1-agent demo site` builds the same simulator as a page that needs no server, from the files in [`showcase/`](../showcase): MuJoCo runs in the visitor's browser. It tells how the arm learned to build a tower, from saved runs, and has the scenes and the experiments without AI. The story's pictures, recordings and numbers are in `showcase/story/`; `python -m k1_agent.story` makes them again (see the top of `k1_agent/story.py`). To look at it: `python -m http.server -d site 8000`. To publish it on GitHub Pages: on GitHub, Actions, "Publish the demo", Run workflow (once before that: Settings, Pages, choose "GitHub Actions" as the source).
+`k1-agent demo site` builds the same simulator as a page that needs no server, from the files in [`showcase/`](../showcase): MuJoCo runs in the visitor's browser. It opens with the simulator (drag the board or the block, and run experiments without AI), then shows how the agents learn, with one saved job, and two recorded tower programs side by side. `FIRST` in `showcase/play.js` chooses the scene it opens with. The story's pictures, recordings and numbers are in `showcase/story/`; `python -m k1_agent.story` makes them again (see the top of `k1_agent/story.py`). To look at it: `python -m http.server -d site 8000`. To publish it on GitHub Pages: on GitHub, Actions, "Publish the demo", Run workflow (once before that: Settings, Pages, choose "GitHub Actions" as the source).
 
 ## The Lab: comparing models
 
