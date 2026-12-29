@@ -33,6 +33,8 @@ LIBRARIES = {
     "three": ("0.188.0", "GaivmqgAanchd5Jcw3qV2BY6HwWjkJsYDIuG7MHFNAiVFqrJJjgUtZR+wfCNNIfoWb7pFGcI5nywzfeyvCamYg==",
               {"build/three.module.js": "vendor/three.module.js", "build/three.core.js": "vendor/three.core.js",
                "examples/jsm/controls/OrbitControls.js": "vendor/OrbitControls.js", "LICENSE": "vendor/LICENSE.three"}),
+    "@fontsource-variable/archivo": ("6.0.1", "e28Wt+ngitAEXLJ71rhouPdTuZx9NPD7rN8jOwEk4Y5ptb7dkXnnK6jsU3tGoN8HcGiFSBiSwPtW4UL7CQHyXw==",
+                                     {"files/archivo-latin-standard-normal.woff2": "vendor/archivo.woff2", "LICENSE": "vendor/LICENSE.archivo"}),
 }
 
 
@@ -93,8 +95,7 @@ def build(out: str):
                          f"{mujoco.__version__} (pip install mujoco=={version})")
     for folder in ("vendor", "models"):
         os.makedirs(os.path.join(out, folder), exist_ok=True)
-    for name in os.listdir(PAGE):
-        shutil.copy(os.path.join(PAGE, name), out)
+    shutil.copytree(PAGE, out, dirs_exist_ok=True)         # the page, and its story (k1_agent/story.py)
     for package, (_, _, wanted) in LIBRARIES.items():
         with tarfile.open(fileobj=io.BytesIO(download(package))) as archive:
             for source, target in wanted.items():

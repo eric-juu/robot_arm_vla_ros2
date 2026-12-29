@@ -1,5 +1,6 @@
 """The public demo's browser code gives the same trials the same outcome as Python. Needs Node, and the network once."""
 import json
+import os
 import shutil
 import subprocess
 import urllib.error
@@ -11,6 +12,33 @@ pytest.importorskip("PIL")
 
 from k1_agent import demo  # noqa: E402
 from k1_agent.lab import trials as experiments  # noqa: E402
+
+STORY = os.path.join(demo.PAGE, "story")
+
+
+@pytest.mark.parametrize("name", ["hero", "old-17", "old-38", "new-17", "new-38"])
+def test_a_recording_ends_as_it_says(name):
+    from k1_agent.sim import physics, scene
+
+    with open(os.path.join(STORY, name + ".json"), encoding="utf-8") as f:
+        recording = json.load(f)
+    world = physics.World(scene.Scene.from_spec("tower").objects)
+    world.data.qpos[:] = [sum(change) / recording["scale"] for change in zip(*recording["frames"])]
+    mujoco.mj_forward(world.model, world.data)
+    verdict = experiments.judge(world, {"scene": "tower", "target": experiments.TOWER})
+    assert verdict == {"ok": recording["ok"], "outcome": recording["outcome"]}
+    assert recording["ok"] == (not name.startswith("old"))
+
+
+def test_everything_the_story_shows_is_there():
+    with open(os.path.join(STORY, "story.json"), encoding="utf-8") as f:
+        story = json.load(f)
+    pictures = [p["image"] for attempt in story["job"]["attempts"] for p in attempt["pictures"]]
+    assert pictures and all(os.path.isfile(os.path.join(STORY, p)) for p in pictures)
+    assert {f"{n}.{e}" for n in ("job", "neon-old", "neon-new", "opus") for e in ("md", "py")} <= set(os.listdir(os.path.join(STORY, "skills")))
+    assert [a["ok"] for a in story["job"]["attempts"]] == [False, False, True]
+    assert (len(story["job"]["practice"]["outcomes"]), sum(story["job"]["test"])) == (70, 20)      # the page's text says so
+
 
 RUN = """
 import fs from "fs"; import zlib from "zlib";

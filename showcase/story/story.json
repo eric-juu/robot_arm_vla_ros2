@@ -1,0 +1,691 @@
+{
+ "job": {
+  "started": "2026-12-27 22:48",
+  "log": [
+   {
+    "at": "23:08",
+    "kind": "attempt",
+    "text": "Failed: the AI said not done, and the camera check says: both views show the red block lying on the table.",
+    "cost_usd": 2.0311582500000007
+   },
+   {
+    "at": "23:26",
+    "kind": "attempt",
+    "text": "Failed: the AI said not done, and the camera check says: both views show the red block lying on the table.",
+    "cost_usd": 2.0009652
+   },
+   {
+    "at": "23:26",
+    "kind": "decide",
+    "text": "Failed 2 times and nothing looks broken, so an ability is missing. Starting practice."
+   },
+   {
+    "at": "00:21",
+    "kind": "practice",
+    "text": "Practised on 70 layouts for 56 minutes and wrote stack-three-blocks.",
+    "cost_usd": 4.736388000000001
+   },
+   {
+    "at": "00:24",
+    "kind": "test",
+    "text": "Its program did the task on 20 of 20 new layouts, without AI, and wrongly said \"done\" 0 times. Accepted: it takes 18 and no wrong \"done\"."
+   },
+   {
+    "at": "00:26",
+    "kind": "attempt",
+    "text": "Worked: the AI said done, and the camera check says: both views show the red block at the right height, standing on blue, on green.",
+    "cost_usd": 0.083234775
+   },
+   {
+    "at": "00:26",
+    "kind": "done",
+    "text": "The task is done: the AI says so, and the camera check says: both views show the red block at the right height, standing on blue, on green."
+   }
+  ],
+  "attempts": [
+   {
+    "ok": false,
+    "outcome": "no tower",
+    "reason": "budget",
+    "calls": 127,
+    "cost": 2.03,
+    "seconds": 1131,
+    "pictures": [
+     {
+      "image": "attempt1-001.jpg",
+      "at": 0,
+      "move": 1,
+      "note": ""
+     },
+     {
+      "image": "attempt1-005.jpg",
+      "at": 55,
+      "move": 5,
+      "note": "Testing elbow_flex -0.15 rad to map arm reach and height."
+     },
+     {
+      "image": "attempt1-011.jpg",
+      "at": 156,
+      "move": 11,
+      "note": "Testing shoulder_lift -0.15 rad to see how it affects height and reach toward the blue block."
+     },
+     {
+      "image": "attempt1-015.jpg",
+      "at": 217,
+      "move": 15,
+      "note": "Testing gripper_roll +0.2 rad to align gripper jaws with the blue block's flat faces."
+     },
+     {
+      "image": "attempt1-019.jpg",
+      "at": 278,
+      "move": 19,
+      "note": "Lowering shoulder_lift -0.10 rad to descend around the blue block."
+     },
+     {
+      "image": "attempt1-021.jpg",
+      "at": 311,
+      "move": 21,
+      "note": "Fingers are right around the blue block! Closing gripper to 0.0 to grasp it."
+     },
+     {
+      "image": "attempt1-024.jpg",
+      "at": 351,
+      "move": 24,
+      "note": "Gripper closed securely on the blue block (measured -0.0164). Lifting shoulder_lift +0.15 rad to verify grasp."
+     },
+     {
+      "image": "attempt1-028.jpg",
+      "at": 419,
+      "move": 28,
+      "note": "Panning slightly right (shoulder_pan +0.10 to 0.40) to track the green block closely."
+     },
+     {
+      "image": "attempt1-032.jpg",
+      "at": 494,
+      "move": 32,
+      "note": "Blue block is aligned above the green triangle! Gently lowering shoulder_lift -0.06 rad to -0.28."
+     },
+     {
+      "image": "attempt1-034.jpg",
+      "at": 523,
+      "move": 34,
+      "note": "Blue block is aligned above the green triangle! Gently lowering shoulder_lift -0.06 rad to -0.28."
+     },
+     {
+      "image": "attempt1-035.jpg",
+      "at": 539,
+      "move": 35,
+      "note": "Blue block touched down squarely on top of the green block (shoulder_lift -0.318)! Opening gripper to release."
+     },
+     {
+      "image": "attempt1-037.jpg",
+      "at": 582,
+      "move": 37,
+      "note": "Blue block tipped off the far edge of the green block. Lifting up to measure and save the exact above_green pose first!"
+     },
+     {
+      "image": "attempt1-039.jpg",
+      "at": 629,
+      "move": 39,
+      "note": "Checking overview pose to see the exact 3D position of the blue block relative to the green block!"
+     },
+     {
+      "image": "attempt1-045.jpg",
+      "at": 747,
+      "move": 45,
+      "note": "Rotating gripper_roll to -0.90 rad (90 deg perpendicular) so the jaws grip Blue's open faces cleanly without hitting Green!"
+     },
+     {
+      "image": "attempt1-053.jpg",
+      "at": 900,
+      "move": 53,
+      "note": "Fine-centering on the blue block (pan 0.55, elbow 0.10) and lowering to shoulder_lift -0.44."
+     },
+     {
+      "image": "attempt1-057.jpg",
+      "at": 989,
+      "move": 57,
+      "note": "Blue and Green are touching corner-to-corner. Lifting up to push Blue slightly left so the jaws have clean clearance around Blue."
+     },
+     {
+      "image": "attempt1-060.jpg",
+      "at": 1047,
+      "move": 60,
+      "note": "Blue and Green are touching corner-to-corner. Lifting up to push Blue slightly left so the jaws have clean clearance around Blue."
+     },
+     {
+      "image": "attempt1-064.jpg",
+      "at": 1100,
+      "move": 64,
+      "note": "Sweeping closed tip from pan 0.46 to 0.58 to gently nudge Blue away from Green."
+     }
+    ]
+   },
+   {
+    "ok": false,
+    "outcome": "blue still in the gripper",
+    "reason": "budget",
+    "calls": 125,
+    "cost": 2.0,
+    "seconds": 1019,
+    "pictures": [
+     {
+      "image": "attempt2-001.jpg",
+      "at": 0,
+      "move": 1,
+      "note": ""
+     },
+     {
+      "image": "attempt2-005.jpg",
+      "at": 38,
+      "move": 5,
+      "note": "Learned: negative shoulder_pan shifts blocks right in image. Panning positive (+0.25) to center green and blue blocks."
+     },
+     {
+      "image": "attempt2-014.jpg",
+      "at": 195,
+      "move": 14,
+      "note": "Important observation: blue block appears to be HIGHER than green (possibly already stacked or resting on top of green, slightly offset!). Pulling gripper back up cleanly to verify without hitting it."
+     },
+     {
+      "image": "attempt2-017.jpg",
+      "at": 255,
+      "move": 17,
+      "note": "Moving back above the blue and green blocks (gripper open) to inspect and center over blue."
+     },
+     {
+      "image": "attempt2-021.jpg",
+      "at": 318,
+      "move": 21,
+      "note": "Dropping straight down (-0.10 lift, +0.10 elbow) over the blue block, keeping gripper straight down and open."
+     },
+     {
+      "image": "attempt2-023.jpg",
+      "at": 347,
+      "move": 23,
+      "note": "Blue block looks centered right between the gripper jaws (possibly right on top of green!). Partially closing gripper to 0.4 to gently test contact height."
+     },
+     {
+      "image": "attempt2-027.jpg",
+      "at": 404,
+      "move": 27,
+      "note": "Confirmed: blue block is firmly gripped and lifted cleanly above green! Panning left to 0.38 to observe green block position and red block."
+     },
+     {
+      "image": "attempt2-030.jpg",
+      "at": 455,
+      "move": 30,
+      "note": "Lowering blue block straight down toward the top of green block (pan 0.52, lift -0.45, elbow +0.10, wrist -1.25)."
+     },
+     {
+      "image": "attempt2-031.jpg",
+      "at": 469,
+      "move": 31,
+      "note": "Releasing blue block gently right above the green block."
+     },
+     {
+      "image": "attempt2-034.jpg",
+      "at": 522,
+      "move": 34,
+      "note": "AHA! Now seeing clearly: blue is on the table behind green with a clear gap between them! First measuring green's exact centered pose before picking blue."
+     },
+     {
+      "image": "attempt2-038.jpg",
+      "at": 584,
+      "move": 38,
+      "note": "Saved green_ref (pan 0.48, lift -0.49, elbow +0.35, wrist -1.47). Now going to pick blue block (elbow +0.08, wrist -1.17) and bring it back over green!"
+     },
+     {
+      "image": "attempt2-042.jpg",
+      "at": 641,
+      "move": 42,
+      "note": "Opening gripper to place blue block directly on top of green block!"
+     },
+     {
+      "image": "attempt2-046.jpg",
+      "at": 708,
+      "move": 46,
+      "note": "Aha! Big insight: the drop point beneath the jaws is near y=0.42 in the camera frame (between the jaw tips), not y=0.60! Blue dropped directly in front of green. Checking blue's exact pick height at elbow +0.42."
+     },
+     {
+      "image": "attempt2-050.jpg",
+      "at": 791,
+      "move": 50,
+      "note": "Aha! Big insight: the drop point beneath the jaws is near y=0.42 in the camera frame (between the jaw tips), not y=0.60! Blue dropped directly in front of green. Checking blue's exact pick height at elbow +0.42."
+     },
+     {
+      "image": "attempt2-054.jpg",
+      "at": 859,
+      "move": 54,
+      "note": "Aha! Big insight: the drop point beneath the jaws is near y=0.42 in the camera frame (between the jaw tips), not y=0.60! Blue dropped directly in front of green. Checking blue's exact pick height at elbow +0.42."
+     },
+     {
+      "image": "attempt2-057.jpg",
+      "at": 895,
+      "move": 57,
+      "note": "Aha! Big insight: the drop point beneath the jaws is near y=0.42 in the camera frame (between the jaw tips), not y=0.60! Blue dropped directly in front of green. Checking blue's exact pick height at elbow +0.42."
+     },
+     {
+      "image": "attempt2-060.jpg",
+      "at": 939,
+      "move": 60,
+      "note": "Aha! Big insight: the drop point beneath the jaws is near y=0.42 in the camera frame (between the jaw tips), not y=0.60! Blue dropped directly in front of green. Checking blue's exact pick height at elbow +0.42."
+     },
+     {
+      "image": "attempt2-064.jpg",
+      "at": 1004,
+      "move": 64,
+      "note": "Grasped blue block firmly (-0.0128)! Lifting straight up, then shifting back (-R) to green_exact pose!"
+     }
+    ]
+   },
+   {
+    "ok": true,
+    "outcome": "ok",
+    "reason": "done",
+    "calls": 8,
+    "cost": 0.08,
+    "seconds": 90,
+    "pictures": [
+     {
+      "image": "attempt3-001.jpg",
+      "at": 0,
+      "move": 1,
+      "note": ""
+     },
+     {
+      "image": "attempt3-014.jpg",
+      "at": 15,
+      "move": 14,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-027.jpg",
+      "at": 17,
+      "move": 27,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-041.jpg",
+      "at": 17,
+      "move": 41,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-054.jpg",
+      "at": 20,
+      "move": 54,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-067.jpg",
+      "at": 21,
+      "move": 67,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-080.jpg",
+      "at": 23,
+      "move": 80,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-094.jpg",
+      "at": 29,
+      "move": 94,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-107.jpg",
+      "at": 33,
+      "move": 107,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-120.jpg",
+      "at": 34,
+      "move": 120,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-133.jpg",
+      "at": 37,
+      "move": 133,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-147.jpg",
+      "at": 38,
+      "move": 147,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-160.jpg",
+      "at": 41,
+      "move": 160,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-173.jpg",
+      "at": 44,
+      "move": 173,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-186.jpg",
+      "at": 47,
+      "move": 186,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-200.jpg",
+      "at": 50,
+      "move": 200,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-213.jpg",
+      "at": 55,
+      "move": 213,
+      "note": "Running approved code skill stack-three-blocks."
+     },
+     {
+      "image": "attempt3-226.jpg",
+      "at": 66,
+      "move": 226,
+      "note": "Running approved code skill stack-three-blocks."
+     }
+    ]
+   }
+  ],
+  "practice": {
+   "outcomes": [
+    "no tower",
+    "no tower",
+    "no tower",
+    "no tower",
+    "no tower",
+    "no tower",
+    "no tower",
+    "no tower",
+    "no tower",
+    "no tower",
+    "no tower",
+    "only blue on green",
+    "no tower",
+    "no tower",
+    "no tower",
+    "ok",
+    "ok",
+    "ok",
+    "no tower",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "no tower",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "no tower",
+    "ok",
+    "ok",
+    "ok",
+    "no tower",
+    "no tower",
+    "no tower",
+    "ok",
+    "no tower",
+    "no tower",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "no tower",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "no tower",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "cost": 4.74,
+   "seconds": 3330
+  },
+  "test": [
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true
+  ]
+ },
+ "later_jobs": [
+  [
+   {
+    "kind": "attempt",
+    "text": "Worked: the AI said done, and the camera check says: both views show the red block at the right height, standing on blue, on green.",
+    "worked": true
+   },
+   {
+    "kind": "done",
+    "text": "The task is done: the AI says so, and the camera check says: both views show the red block at the right height, standing on blue, on green.",
+    "worked": null
+   }
+  ],
+  [
+   {
+    "kind": "attempt",
+    "text": "Failed: the AI said done, and the camera check says: the red block is at the right height, but the camera doesn't see what it stands on.",
+    "worked": true
+   },
+   {
+    "kind": "attempt",
+    "text": "Failed: the AI said done, and the camera check says: both views show the red block lying on the table.",
+    "worked": false
+   },
+   {
+    "kind": "decide",
+    "text": "Failed 2 times and nothing looks broken, so an ability is missing. Starting practice.",
+    "worked": null
+   },
+   {
+    "kind": "practice",
+    "text": "Practised on 77 layouts for 86 minutes and wrote k1-block-stacking-basics, k1-block-stacking, stack-three-blocks.",
+    "worked": null
+   },
+   {
+    "kind": "test",
+    "text": "Its program did the task on 17 of 20 new layouts, without AI, and wrongly said \"done\" 0 times. Not accepted: it takes 18 and no wrong \"done\".",
+    "worked": null
+   },
+   {
+    "kind": "decide",
+    "text": "The skill isn't good enough. Practising once more.",
+    "worked": null
+   },
+   {
+    "kind": "practice",
+    "text": "Practised on 51 layouts for 83 minutes and wrote k1-block-stacking-basics, k1-block-stacking, stack-three-blocks.",
+    "worked": null
+   },
+   {
+    "kind": "test",
+    "text": "Its program did the task on 20 of 20 new layouts, without AI, and wrongly said \"done\" 0 times. Accepted: it takes 18 and no wrong \"done\".",
+    "worked": null
+   },
+   {
+    "kind": "attempt",
+    "text": "Worked: the AI said done, and the camera check says: both views show the red block at the right height, standing on blue, on green.",
+    "worked": true
+   },
+   {
+    "kind": "done",
+    "text": "The task is done: the AI says so, and the camera check says: both views show the red block at the right height, standing on blue, on green.",
+    "worked": null
+   }
+  ]
+ ],
+ "old_new": {
+  "layouts": {
+   "17": {
+    "old": 2,
+    "new": 4
+   },
+   "38": {
+    "old": 1,
+    "new": 4
+   }
+  },
+  "hard": {
+   "layouts": [
+    10,
+    17,
+    38
+   ],
+   "old": [
+    7,
+    12
+   ],
+   "new": [
+    12,
+    12
+   ]
+  },
+  "other": {
+   "layouts": 24,
+   "old": [
+    21,
+    24
+   ],
+   "new": [
+    24,
+    24
+   ]
+  }
+ },
+ "opus_test": [
+  20,
+  20
+ ],
+ "grasp": {
+  "old": "def pick_block(k1, color, block_level=0, retries=3):\n    groll_schedule = [0.0, 0.785, -0.785]\n    z_align = 0.55 + block_level * DZ_BLOCK\n    z_grasp = Z_TABLE_GRASP + block_level * DZ_BLOCK\n    for attempt in range(retries):\n        k1.set_gripper(1.0, settle=0.4)\n        info = center_on_color(k1, color, z_align=z_align, block_level=block_level)\n        if not info:\n            continue\n        pan, r_val, _, _, fill = info\n        groll = groll_schedule[attempt]\n        if attempt == 0 and fill < 0.65:\n            groll = 0.785\n            groll_schedule[1] = 0.0\n        move_prz(k1, pan, r_val, z_grasp, groll=groll, wait_s=0.25, exact=True)\n        k1.set_gripper(0.0, settle=0.7)\n        move_prz(k1, pan, r_val, 0.88, groll=groll, wait_s=0.20)\n        _, _, _, _, gm2, _ = get_state(k1)\n        if -0.025 < gm2 < -0.005:\n            if abs(groll) > 0.05:\n                move_prz(k1, pan, r_val, 0.88, groll=0.0, wait_s=0.20)\n            return True, pan, r_val\n        block_level = 0\n        z_align = 0.55\n        z_grasp = Z_TABLE_GRASP\n    return False, 0.0, 0.0",
+  "new": "def pick_block(k1, color, init_pan, init_r, block_level=0, z_lift_base=0.74, cur_j=None):\n    z_align_base = 0.55 + block_level * DZ_BLOCK\n    z_grasp_base = Z_GRASP + block_level * DZ_BLOCK\n    for attempt in range(2):\n        res = center_and_align(k1, color, init_pan, init_r, z_base=z_align_base, cur_j=cur_j)\n        if not res:\n            k1.set_gripper(1.0, settle=0.4)\n            return False, None, cur_j\n        pan, r, roll, _, cur_j = res\n        if k1.observe()[\"gripper_measured\"] < -0.005:\n            k1.set_gripper(1.0, settle=0.4)\n        res_g = move_exact(k1, pan, r, z_grasp_base + z_comp(r), roll=roll, cur_j=cur_j, verify_tol=0.015)\n        if not res_g:\n            k1.set_gripper(1.0, settle=0.4)\n            return False, None, cur_j\n        _, _, _, cur_j, _ = res_g\n        k1.set_gripper(0.0, settle=0.75)\n        gm1 = k1.observe()[\"gripper_measured\"]\n        if not (-0.025 <= gm1 <= -0.009):\n            k1.set_gripper(1.0, settle=0.45)\n            res_u = move_exact(k1, pan, r, z_align_base + z_comp(r), roll=0.0, cur_j=cur_j)\n            if res_u:\n                cur_j = res_u[3]\n            init_pan, init_r = pan, r\n            continue\n        res_l = move_exact(k1, pan, r, z_lift_base + z_comp(r), roll=roll, cur_j=cur_j, holding=True)\n        if not res_l:\n            k1.set_gripper(1.0, settle=0.4)\n            return False, None, cur_j\n        _, _, _, cur_j, o_l = res_l\n        if -0.025 <= o_l[\"gripper_measured\"] <= -0.009:\n            return True, (pan, r, roll), cur_j\n        k1.set_gripper(1.0, settle=0.45)\n        init_pan, init_r = pan, r\n    k1.set_gripper(1.0, settle=0.4)\n    return False, None, cur_j"
+ },
+ "results": [
+  {
+   "model": "Opus 5.6",
+   "skill": "",
+   "limit": 1,
+   "outcomes": [
+    "only blue on green",
+    "red still in the gripper",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "worked": 3,
+   "tries": 5,
+   "cost": 0.998,
+   "seconds": 247
+  },
+  {
+   "model": "Opus 5.6",
+   "skill": "its own",
+   "outcomes": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "worked": 5,
+   "tries": 5,
+   "cost": 0.151,
+   "seconds": 72
+  },
+  {
+   "model": "Sonnet 5.6",
+   "skill": "",
+   "limit": 1,
+   "outcomes": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "worked": 5,
+   "tries": 5,
+   "cost": 0.795,
+   "seconds": 337
+  },
+  {
+   "model": "Gemini 4 Neon",
+   "skill": "its own",
+   "outcomes": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "worked": 5,
+   "tries": 5,
+   "cost": 0.12,
+   "seconds": 83
+  },
+  {
+   "model": "Gemini Helium",
+   "skill": "Neon's",
+   "outcomes": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "worked": 5,
+   "tries": 5,
+   "cost": 0.058,
+   "seconds": 68
+  }
+ ]
+}

@@ -1,226 +1,224 @@
-// The demo page: draws the world, runs experiments as fast as the browser can, and replays single trials live.
-import loadMujoco from "./vendor/mujoco.js";
-import {World, checkSpec, likelyRange, prepare, runTick, runTrial, sample, stepToward} from "./sim.js";
+// The page's story: the opening, the job's log, the comparison, the skills and the results. The simulator to play with is
+// in try.js, and only loads when it comes near.
 import {View} from "./draw.js";
+import {get, openRecording, openWorld} from "./player.js";
 
 const $ = (id) => document.getElementById(id);
-const JOINTS = ["shoulder pan", "shoulder lift", "elbow", "wrist roll", "wrist flex", "gripper roll", "gripper"];
-const abouts = {}, worlds = {};
-let mujoco, view, world, live = null, wanted = null, gripper = 1, running = false, cancelled = false, extra = {};
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const TABLE = getComputedStyle(document.documentElement).getPropertyValue("--table").trim();
 
-function say(text, error) { $("status").textContent = text; $("status").className = error ? "error" : ""; }
-async function get(path) {
-  const response = await fetch(path);
-  if (!response.ok) throw new Error(`could not load ${path} (${response.status})`);
-  return response;
-}
-
-async function openScene(name) {
-  if (!worlds[name]) {
-    $("loading").hidden = false;
-    const packed = (await get(`models/${name}.mjb.gz`)).body.pipeThrough(new DecompressionStream("gzip"));
-    worlds[name] = new World(mujoco, new Uint8Array(await new Response(packed).arrayBuffer()), abouts[name]);
-    $("loading").hidden = true;
-  }
-  world = worlds[name];
-  $("scene").value = name;
-  const names = world.about.targets.map((t) => new Option(t.toUpperCase().replace("_", " "), t));
-  $("target").replaceChildren(...names);
-  if (world.about.targets.includes("rst")) $("target").value = "rst";       // the easiest one to reach
-  $("target-field").hidden = names.length < 2;
-  view.load(world);
-  resetScene();
-}
-
-function resetScene() {
-  live = null;
-  world.change({});
-  world.place(world.about.overview, 1);
-  wanted = [...world.about.overview];
-  gripper = 1;
-  showJoints();
-}
-
-// ---- the form and experiment files ----
-
-function readForm() {
-  const vary = {...extra};
-  for (const [id, factor] of [["position_mm", 1], ["angle_deg", 1], ["motors", 0.01]]) {
-    const value = +($(id).value * factor).toFixed(6);
-    if (value) vary[id] = value; else delete vary[id];
-  }
-  return checkSpec({version: 1, name: `${$("target").value}, ${$("who").value}`, scene: $("scene").value, target: $("target").value,
-    who: $("who").value, trials: +$("trials").value, seed: 1, ...readForm.kept, vary}, abouts);
-}
-readForm.kept = {};         // name and seed of an imported file
-
-$("export").addEventListener("click", () => {
-  try {
-    const {who, ...spec} = readForm(), url = URL.createObjectURL(new Blob([JSON.stringify(spec, null, 1)], {type: "application/json"}));
-    Object.assign(document.createElement("a"), {href: url, download: `${spec.name.replace(/[^\w-]+/g, "-")}.json`}).click();
-    URL.revokeObjectURL(url);
-  } catch (e) { say(e.message, true); }
-});
-$("import").addEventListener("click", () => $("file").click());
-$("file").addEventListener("change", async () => {
-  try {
-    const data = JSON.parse(await $("file").files[0].text()), spec = checkSpec(data.experiment || data, abouts);
-    if (running) throw new Error("stop the running experiment first");
-    await openScene(spec.scene);
-    $("target").value = spec.target; $("who").value = spec.who; $("trials").value = spec.trials;
-    $("position_mm").value = spec.vary.position_mm || 0; $("angle_deg").value = spec.vary.angle_deg || 0; $("motors").value = +((spec.vary.motors || 0) * 100).toFixed(3);
-    extra = {...spec.vary};                 // settings this page has no field for are kept
-    readForm.kept = {name: spec.name, seed: spec.seed};
-    say(`Loaded “${spec.name}”.`);
-  } catch (e) { say(`That file can't be used: ${e.message}`, true); }
-  $("file").value = "";
-});
-
-// ---- running ----
-
-function busy(on) {
-  running = on;
-  for (const id of ["run", "watch", "scene", "import", "reset"]) $(id).disabled = on;
-  $("stop").disabled = !on;
-}
-$("stop").addEventListener("click", () => { cancelled = true; });
-
-$("form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  let spec;
-  try { spec = readForm(); } catch (err) { return say(err.message, true); }
-  busy(true);
-  cancelled = false;
-  const rows = [];
-  try {
-    for (let i = 0; i < spec.trials && !cancelled; i++) {
-      rows.push(runTrial(world, spec, i));
-      say(`${rows.length} of ${spec.trials} trials done, ${rows.filter((r) => r.ok).length} worked`);
-      await new Promise((next) => setTimeout(next));      // let the page draw
-    }
-    if (cancelled) say("Stopped early."); else say("");
-    showResult(spec, rows);
-  } catch (err) { say(`The simulator failed: ${err.message}`, true); }
-  busy(false);
-  resetScene();
-});
-
-let watched = 0;
-$("watch").addEventListener("click", () => {
-  try { watch(readForm(), watched++); } catch (e) { say(e.message, true); }
-});
-
-function watch(spec, trial) {
-  if (running) return;
-  const script = prepare(world, spec, sample(spec, trial));
-  if (!script) return say(`Trial ${trial + 1}: the board is out of the arm's reach.`, true);
-  busy(true);
-  cancelled = false;
-  live = {script, spec, trial};
-  say(`Trial ${trial + 1}, in real time…`);
-  $("view").scrollIntoView({block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
-}
-
-const TICK = 0.05;
-let clock = 0;
-function frame(now) {
-  requestAnimationFrame(frame);
-  if (!world || (running && !live)) return;             // an experiment is using the world
-  now /= 1000;
-  clock = Math.max(clock, now - 0.15);                  // after a pause, don't race to catch up
-  while (clock < now) {
-    if (live) {
-      runTick(world, live.script);
-      if (live.script.done || cancelled) {
-        const {outcome} = world.judge(live.spec);
-        say(cancelled ? "Stopped." : `Trial ${live.trial + 1}: ${outcome === "ok" ? "it worked" : outcome}.`);
-        wanted = [...world.target]; gripper = world.gripper; live = null;
-        showJoints();
-        busy(false);
-      }
-    } else {
-      world.target = stepToward(world.target, wanted, world.about.speed * TICK);
-      world.gripper = gripper;
-      for (let i = 0; i < world.about.command_steps; i++) world.step();
-    }
-    clock += TICK;
-  }
-  view.draw(world);
-  const b = world.board, pressed = b && Object.entries(b.presses).filter(([, n]) => n).map(([k]) => k.toUpperCase().replace("_", " "));
-  const text = b ? `Pressed: ${pressed.join(", ") || "nothing yet"}. Lights on: ${[...b.lit].sort().join(", ").replaceAll("_", " ") || "none"}.` : "";
-  if ($("board").textContent !== text) $("board").textContent = text;
-}
-
-// ---- results ----
-
-function svg(tag, attributes, text) {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [k, v] of Object.entries(attributes)) node.setAttribute(k, v);
-  if (text) node.textContent = text;
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((c) => c != null));
   return node;
 }
-function paragraph(text, className) { return Object.assign(document.createElement("p"), {textContent: text, className: className || ""}); }
+const seen = new Map();             // element -> is it on the screen?
+const watcher = new IntersectionObserver((entries) => { for (const e of entries) seen.set(e.target, e.isIntersecting); }, {rootMargin: "80px"});
 
-function showResult(spec, rows) {
-  if (!rows.length) return;
-  const ok = rows.filter((r) => r.ok).length, [low, high] = likelyRange(ok, rows.length).map((v) => Math.round(v * 100)), failures = {};
-  for (const r of rows) if (!r.ok) failures[r.outcome] = (failures[r.outcome] || 0) + 1;
-  const parts = [paragraph(`${ok} of ${rows.length} worked`, "score"), paragraph(`The true success rate is likely between ${low}% and ${high}%.`)];
-  if (ok < rows.length) parts.push(paragraph(`Failures: ${Object.entries(failures).map(([k, n]) => `${k} (${n})`).join(", ")}.`));
-  const limit = spec.vary.position_mm;
-  if (limit) {
-    const box = svg("svg", {viewBox: "0 0 300 300", class: "plot", role: "img", "aria-label": "where each trial was moved to, and whether it worked"}), scale = 126 / limit;
-    box.append(svg("line", {x1: 10, x2: 290, y1: 150, y2: 150}), svg("line", {x1: 150, x2: 150, y1: 10, y2: 290}),
-      svg("text", {x: 290, y: 164, "text-anchor": "end"}, `${limit} mm right`), svg("text", {x: 155, y: 14}, `${limit} mm away`));
-    for (const r of rows) {
-      const x = 150 - r.change.y * 1000 * scale, y = 150 - r.change.x * 1000 * scale, mark = svg("g", {});
-      mark.append(svg("title", {}, `Trial ${r.trial + 1}: ${r.ok ? "worked" : r.outcome}. Click to watch.`),
-        svg("circle", {cx: x, cy: y, r: 8, fill: "transparent"}), r.ok ? svg("circle", {cx: x, cy: y, r: 4, class: "ok"}) :
-          svg("path", {d: `M${x - 4} ${y - 4}l8 8m0 -8l-8 8`, class: "miss"}));
-      mark.addEventListener("click", async () => {
-        if (running) return;
-        if ($("scene").value !== spec.scene) await openScene(spec.scene);
-        watch(spec, r.trial);
-      });
-      box.append(mark);
-    }
-    parts.push(box, paragraph("Where it was moved to. Dot: worked. Cross: failed. Click one to watch it.", "muted"));
+// ---- an attempt: all its pictures in a strip, the chosen one large ----
+
+function player(place, attempt, number, first) {
+  const shown = attempt.pictures, picture = el("img", {width: 480, height: 360, loading: "lazy"}), note = el("blockquote"), at = el("span", {className: "at"});
+  const slider = el("input", {type: "range", min: 0, max: shown.length - 1, step: 1, ariaLabel: `Pictures of try ${number}`});
+  const play = el("button", {type: "button", textContent: "Play"});
+  const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const thumbs = shown.map((p, i) => {                  // for the mouse; the slider does the same for the keyboard
+    const button = el("button", {type: "button", tabIndex: -1, onclick: () => { stop(); show(i); }}, el("img", {src: `story/${p.image}`, alt: "", loading: "lazy", width: 96, height: 72}));
+    return button;
+  });
+  let timer = null;
+  const show = (i) => {
+    const p = shown[i];
+    slider.value = i;
+    picture.src = `story/${p.image}`;
+    picture.alt = `What the wrist camera saw ${clock(p.at)} minutes into try ${number}`;
+    note.textContent = p.note ? `“${p.note}”` : "The first look at the table.";
+    at.textContent = `${clock(p.at)} into try ${number}, move ${p.move}`;
+    slider.setAttribute("aria-valuetext", `${clock(p.at)}: ${note.textContent}`);
+    thumbs.forEach((t, k) => t.classList.toggle("now", k === i));
+  };
+  const stop = () => { clearInterval(timer); timer = null; play.textContent = "Play"; };
+  play.addEventListener("click", () => {
+    if (timer) return stop();
+    if (+slider.value === shown.length - 1 || !play.dataset.used) show(0);
+    play.dataset.used = "yes";
+    play.textContent = "Pause";
+    timer = setInterval(() => { if (+slider.value >= shown.length - 1) stop(); else show(+slider.value + 1); }, number === 3 ? 900 : 2200);
+  });
+  slider.addEventListener("input", () => { stop(); show(+slider.value); });
+  const strip = el("div", {className: "strip"}, ...thumbs);
+  strip.setAttribute("aria-hidden", "true");
+  place.append(picture, el("div", {className: "said"}, at, note), strip, el("div", {className: "controls"}, play, slider));
+  show(shown.findIndex((p) => p.move === first));
+}
+
+// ---- how a try ended, drawn with the blocks themselves ----
+
+const ENDS = {ok: "a tower", two: "blue on green, without red", none: "no tower"};
+const endOf = (outcome) => outcome === "ok" ? "ok" : outcome === "only blue on green" || outcome === "red still in the gripper" ? "two" : "none";
+function tower(end) {
+  const places = {ok: [[9, 17], [9, 9], [9, 1]], two: [[4, 17], [4, 9], [16, 17]], none: [[0, 17], [18, 17], [9, 17]]}[end];
+  const make = (tag, attributes) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attributes)) n.setAttribute(k, v); return n; };
+  const svg = make("svg", {viewBox: "-1 0 28 27", class: "tower", "aria-hidden": "true"});
+  ["green", "blue", "red"].forEach((c, i) => svg.append(make("rect", {x: places[i][0], y: places[i][1], width: 8, height: 8, class: c})));
+  svg.append(make("line", {x1: -1, x2: 27, y1: 25.6, y2: 25.6}));
+  return svg;
+}
+function towers(place, outcomes, label) {
+  place.replaceChildren(...outcomes.map((o) => tower(endOf(o))));
+  place.setAttribute("aria-label", label);
+}
+
+// ---- skills and results ----
+
+function skills(story) {
+  const tested = story.job.test, both = (v) => story.old_new.hard[v].map((n, i) => n + story.old_new.other[v][i]);
+  const list = [
+    ["job", "stack-three-blocks", "Gemini 4 Neon", `${tested.filter(Boolean).length} of ${tested.length}`, "The one from the job above. Finds the blocks, builds the tower, and checks it from two sides."],
+    ["neon-new", "build-gbr-tower, repaired", "Gemini 4 Neon", both("new").join(" of "), "Measures how each block is turned, and corrects for the arm's sag."],
+    ["neon-old", "build-gbr-tower, first version", "Gemini 4 Neon", both("old").join(" of "), "The same task before the repair, on the same layouts, a third of them hard ones."],
+    ["opus", "stack-green-blue-red", "Opus 5.6", story.opus_test.join(" of "), "Can also finish a tower that is half built."],
+  ];
+  $("skill-list").append(...list.map(([file, name, by, score, about]) => {
+    const note = el("pre", {tabIndex: 0, textContent: "Loading…"}), code = el("pre", {tabIndex: 0, textContent: "Loading…"});
+    const box = el("details", {className: "skill"}, el("summary", {}, el("strong", {textContent: name}), el("span", {textContent: about}),
+      el("span", {className: "small", textContent: `Written by ${by}`}), el("span", {className: "score", textContent: score}, el("small", {textContent: " without AI"}))),
+      el("div", {className: "codes"}, el("div", {}, el("h4", {textContent: "The note"}), note), el("div", {}, el("h4", {textContent: "The program"}), code)));
+    box.addEventListener("toggle", async () => {
+      if (!box.open || box.dataset.loaded) return;
+      box.dataset.loaded = "yes";
+      for (const [place, ending] of [[note, "md"], [code, "py"]]) {
+        try { place.textContent = await (await get(`story/skills/${file}.${ending}`)).text(); } catch (e) { place.textContent = e.message; delete box.dataset.loaded; }
+      }
+    });
+    return box;
+  }));
+}
+
+function results(rows) {
+  const most = Math.max(...rows.map((r) => r.cost));
+  $("result-table").append(el("thead", {}, el("tr", {}, ...["Model", "Skill", "Worked", "Cost of one try", "Time"].map((t) => el("th", {scope: "col", textContent: t})))),
+    el("tbody", {}, ...rows.map((r) => {
+      const dots = el("span", {className: "towers"}, ...r.outcomes.map((o) => tower(endOf(o))));
+      const bar = el("i", {className: r.skill ? "cost on" : "cost"});
+      bar.style.width = `${100 * r.cost / most}%`;
+      return el("tr", {}, el("th", {scope: "row", textContent: r.model}), el("td", {textContent: r.skill || "none"}), el("td", {}, dots, ` ${r.worked} of ${r.tries}`),
+        el("td", {className: "bars"}, el("span", {className: "track"}, bar), `$${r.cost.toFixed(2)}`),
+        el("td", {textContent: r.seconds < 120 ? `${r.seconds} s` : `${(r.seconds / 60).toFixed(1)} min`}));
+    })));
+}
+
+// ---- the evening's clock: which part is being read ----
+
+function followClock() {
+  const parts = [...document.querySelectorAll(".log article")], spans = [...document.querySelectorAll(".spans a")];
+  const look = () => {
+    const now = Math.max(0, parts.findLastIndex((p) => p.getBoundingClientRect().top < innerHeight * 0.4));
+    spans.forEach((s, i) => { if (i === now) s.setAttribute("aria-current", "step"); else s.removeAttribute("aria-current"); });
+    $("clock-now").textContent = spans[now].getAttribute("aria-label");
+  };
+  addEventListener("scroll", look, {passive: true});
+  look();
+}
+
+// ---- the recordings ----
+
+async function recordings(story) {
+  const narrow = innerWidth < 760;
+  const [world, hero] = await Promise.all([openWorld("tower"), openRecording("hero")]);
+  const top = new View($("hero"), {inset: false, background: TABLE, haze: [1.05, 1.5], from: narrow ? [0.86, -0.56, 0.52] : [0.76, -0.62, 0.4], at: narrow ? [0.15, 0, 0.09] : [0.1, -0.2, 0.13]});
+  const looks = {inset: false, background: TABLE, haze: [1, 1.5], from: [0.7, -0.5, 0.42], at: [0.16, 0, 0.11]};
+  const sides = {old: new View($("old"), looks), new: new View($("new"), looks)};
+  for (const v of [top, ...Object.values(sides)]) { v.load(world); watcher.observe(v.canvas); }
+  $("hero-note").textContent = "A recording at double speed. Drag to look around.";
+
+  let heroPlays = !still, heroTime = still ? hero.length : 0;
+  const heroButton = () => { $("hero-play").textContent = heroPlays ? "Pause" : "Play"; };
+  $("hero-play").hidden = false;
+  $("hero-play").addEventListener("click", () => { heroPlays = !heroPlays; if (heroPlays && heroTime >= hero.length) heroTime = 0; heroButton(); });
+  $("hero-scrub").max = hero.length;
+  $("hero-scrub").addEventListener("input", () => { heroPlays = false; heroTime = +$("hero-scrub").value; heroButton(); });
+  heroButton();
+
+  const tapes = {};
+  let layout = null, time = 0, plays = false, length = 1;
+  const button = () => { $("play").textContent = plays ? "Pause" : time >= length ? "Play again" : "Play"; };
+  async function choose(name) {
+    plays = false;
+    for (const b of document.querySelectorAll("[data-layout]")) b.setAttribute("aria-pressed", b.dataset.layout === name);
+    tapes[name] ??= Promise.all([openRecording(`old-${name}`), openRecording(`new-${name}`)]);
+    const [a, b] = await tapes[name];
+    layout = {old: a, new: b};
+    length = Math.max(a.length, b.length);
+    time = 0;
+    $("scrub").max = length;
+    const score = story.old_new.layouts[name];
+    $("layout-score").textContent = `In the test on this layout, the first program worked ${score.old} of 4 times, and the repaired one ${score.new} of 4.`;
+    button();
   }
-  $("result").replaceChildren(...parts);
-  $("result").hidden = false;
-}
-
-// ---- moving the arm by hand ----
-
-const sliders = JOINTS.map((name, i) => {
-  const label = document.createElement("label"), input = Object.assign(document.createElement("input"), {type: "range", step: 0.005}), out = document.createElement("output");
-  label.append(name, input, out);
-  input.addEventListener("input", () => {
-    if (running) return showJoints();
-    if (i === 6) gripper = +input.value; else wanted[i] = +input.value;
-    out.textContent = (+input.value).toFixed(2);
+  for (const b of document.querySelectorAll("[data-layout]")) b.addEventListener("click", () => choose(b.dataset.layout).catch(failed));
+  $("play").addEventListener("click", () => { if (!layout) return; if (time >= length) time = 0; plays = !plays; button(); });
+  $("scrub").addEventListener("input", () => { plays = false; time = +$("scrub").value; button(); });
+  let linking = false;
+  for (const [one, other] of [[sides.old, sides.new], [sides.new, sides.old]]) one.controls.addEventListener("change", () => {
+    if (linking) return;
+    linking = true;
+    other.camera.position.copy(one.camera.position);
+    other.controls.update();
+    linking = false;
   });
-  $("joints").append(label);
-  return [input, out];
-});
-function showJoints() {
-  sliders.forEach(([input, out], i) => {
-    input.min = i === 6 ? 0 : world.about.limits[0][i];
-    input.max = i === 6 ? 1 : world.about.limits[1][i];
-    input.disabled = i === 6 && world.about.holds_stylus;
-    input.value = i === 6 ? gripper : wanted[i];
-    out.textContent = (+input.value).toFixed(2);
-  });
-}
-$("reset").addEventListener("click", resetScene);
-$("scene").addEventListener("change", () => { extra = {}; readForm.kept = {}; $("result").hidden = true; openScene($("scene").value).catch(failed); });
+  await choose("38");
 
-function failed(error) { $("loading").hidden = false; $("loading").textContent = `The simulator could not start: ${error.message}`; console.error(error); }
-
-try {
-  view = new View($("view"));
-  for (const name of ["sophia", "tabletop"]) abouts[name] = await (await get(`models/${name}.json`)).json();
-  mujoco = await loadMujoco();
-  await openScene("sophia");
+  let before = performance.now();
+  const frame = (now) => {
+    requestAnimationFrame(frame);
+    const passed = Math.min((now - before) / 1000, 0.1);
+    before = now;
+    if (seen.get(top.canvas)) {
+      if (heroPlays) heroTime = heroTime > hero.length + 6 ? 0 : heroTime + 2 * passed;       // it waits a moment at the end
+      hero.pose(world, heroTime);
+      top.draw(world);
+      $("hero-scrub").value = heroTime;
+      const says = hero.happened(heroTime);
+      if ($("hero-says").textContent !== says) $("hero-says").textContent = says;
+    }
+    if (plays) { time = Math.min(time + passed * +$("speed").value, length); if (time >= length) { plays = false; button(); } }
+    for (const [name, v] of Object.entries(sides)) {
+      if (!seen.get(v.canvas)) continue;
+      layout[name].pose(world, time);
+      v.draw(world);
+      const says = layout[name].happened(time), place = $(`${name}-says`);
+      if (place.textContent !== says) place.textContent = says;
+    }
+    $("scrub").value = time;
+  };
   requestAnimationFrame(frame);
+}
+
+function failed(error) {
+  console.error(error);
+  $("hero-note").textContent = `The 3D view could not start: ${error.message}. The rest of the page works without it.`;
+}
+
+$("hero-play").hidden = true;
+try {
+  const story = await (await get("story/story.json")).json(), {job} = story;
+  const telling = [35, 34, 226];                        // the move whose picture says most about each try
+  for (const place of document.querySelectorAll("[data-attempt]")) player(place, job.attempts[place.dataset.attempt], +place.dataset.attempt + 1, telling[place.dataset.attempt]);
+  const ended = job.practice.outcomes;
+  $("key").append(...Object.entries(ENDS).map(([end, text]) => el("span", {}, tower(end), text)));
+  towers($("practice"), ended, `${ended.filter((o) => o === "ok").length} of ${ended.length} practice layouts ended with a tower, most of them after the 15th`);
+  towers($("test"), job.test.map((ok) => ok ? "ok" : "no tower"), `${job.test.filter(Boolean).length} of ${job.test.length} test layouts worked`);
+  $("grasp-old").textContent = story.grasp.old;
+  $("grasp-new").textContent = story.grasp.new;
+  skills(story);
+  results(story.results);
+  followClock();
+  recordings(story).catch(failed);
 } catch (error) { failed(error); }
+
+new IntersectionObserver((entries, me) => {
+  if (!entries.some((e) => e.isIntersecting)) return;
+  me.disconnect();
+  import("./try.js");
+}, {rootMargin: "600px"}).observe($("try"));

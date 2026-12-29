@@ -3,47 +3,189 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>K1 arm simulator</title>
+  <title>K1 arm: two failed tries, 56 minutes of practice, one tower</title>
+  <meta name="description" content="An AI controls a simulated Unitree K1 arm. When it keeps failing, it practises, writes a program and tests it.">
+  <link rel="icon" href="data:,">
+  <link rel="preload" href="vendor/archivo.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="demo.css">
   <script type="importmap">{"imports": {"three": "./vendor/three.module.js"}}</script>
 </head>
 <body>
-  <header>
-    <h1>K1 arm simulator</h1>
-    <label>Scene <select id="scene">
-      <option value="sophia">Sophia Lake board</option><option value="tabletop">Blocks</option></select></label>
-    <a href="https://github.com/eric-juu/robot_arm_vla_ros2">Code</a>
+  <a class="skip" href="#job">Skip to the story</a>
+  <nav class="top" aria-label="Page">
+    <a class="name" href="#top">K1 arm</a>
+    <a href="#job">One job</a><a href="#fixes">Before and after</a><a href="#skills">Skills</a><a href="#results">Results</a><a href="#try">Try it</a>
+    <a class="code" href="https://github.com/eric-juu/robot_arm_vla_ros2">Code</a>
+  </nav>
+
+  <header class="hero" id="top">
+    <canvas id="hero" aria-label="Recording: the simulated arm builds a tower of a green, a blue and a red block. Drag to look around."></canvas>
+    <div class="hero-text">
+      <h1>Two tries failed. Then an AI practised for 56 minutes and wrote the program you're watching.</h1>
+      <p>A simulated Unitree K1 arm, run by AI models. Nobody helped between the instruction and the finished tower.
+        <a href="#job">Read the log of that evening</a></p>
+    </div>
+    <div class="hero-tape">
+      <button id="hero-play" type="button">Pause</button>
+      <span id="hero-says"></span>
+      <input id="hero-scrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="Time in the recording">
+      <p id="hero-note" role="status">Loading the 3D view (about 5 MB)…</p>
+    </div>
   </header>
+
   <main>
-    <section class="view">
-      <canvas id="view" aria-label="The simulated arm. Drag to look around. The inset is its wrist camera."></canvas>
-      <p id="loading" role="status">Loading the simulator (about 5 MB)…</p>
-      <p id="board" role="status"></p>
-    </section>
-    <section class="panel">
-      <form id="form">
-        <h2>Run an experiment</h2>
-        <p>The arm repeats one task while things change a little each time. How often does it still work?</p>
-        <div class="fields">
-          <label id="target-field">Button <select id="target"></select></label>
-          <label>Method <select id="who"><option value="taught">Saved poses (blind)</option><option value="exact">Perfect sight</option></select></label>
-          <label>Moved up to (mm) <input id="position_mm" type="number" min="0" max="40" step="0.5" value="2"></label>
-          <label>Turned up to (°) <input id="angle_deg" type="number" min="0" max="45" step="1" value="2"></label>
-          <label>Motor strength ± % <input id="motors" type="number" min="0" max="50" step="5" value="0"></label>
-          <label>Trials <input id="trials" type="number" min="1" max="500" value="20"></label>
+    <section id="job">
+      <h2 class="order">“Build a tower of the three blocks: the green block at the bottom, the blue block on top of it, and the red block on top of the blue one.”</h2>
+      <p class="lead">That was the instruction, on 27 December at 22:48. Gemini Helium, a small and cheap model, had to follow it. Gemini 4 Neon, a stronger one, was there to
+        practise if Helium got stuck. The bar shows the 98 minutes that followed, to scale.</p>
+      <nav class="clock" aria-label="The evening, minute by minute">
+        <div class="spans">
+          <a href="#at-1" style="flex-grow:20" aria-label="22:48, first try"></a><a href="#at-2" style="flex-grow:18" aria-label="23:08, second try"></a><a href="#at-3" class="practice" style="flex-grow:55" aria-label="23:26, practice"></a><a href="#at-4" style="flex-grow:3" aria-label="00:21, test"></a><a href="#at-5" style="flex-grow:2" aria-label="00:24, third try"></a>
         </div>
-        <div class="row"><button class="primary" id="run">Run</button><button type="button" id="watch">Watch one trial</button>
-          <button type="button" id="stop" disabled>Stop</button></div>
-        <p id="status" role="status"></p>
-      </form>
-      <div id="result" hidden></div>
-      <div class="row small"><button type="button" id="export">Export experiment</button><button type="button" id="import">Import</button>
-        <input id="file" type="file" accept=".json,application/json" hidden></div>
-      <details><summary>Move the arm yourself</summary><div id="joints"></div><button type="button" id="reset">Reset the scene</button></details>
-      <p class="note">Physics by <a href="https://mujoco.org">MuJoCo</a>, running in your browser. The motors' strength and
-        friction, and what the board's lights mean, are partly guesses. Nothing you do here moves a real arm.</p>
+        <p aria-hidden="true"><span>22:48</span><strong id="clock-now"></strong><span>00:26</span></p>
+      </nav>
+        <div class="log">
+          <article id="at-1">
+            <h3><span class="when">22:48 to 23:08</span> First try: blue falls off</h3>
+            <p>Helium looks through the camera on the wrist and moves a little at a time. It puts blue on green, but blue tips over the edge.
+              After 19 minutes the try has cost $2 and is cut off.</p>
+            <div class="player" data-attempt="0"></div>
+          </article>
+          <article id="at-2">
+            <h3><span class="when">23:08 to 23:26</span> Second try: no tower either</h3>
+            <p>It goes on from where the blocks lie. When the $2 are used up, blue is still in the gripper. A separate camera check agrees that there is
+              no tower. Two failures in a row, and nothing looks broken, so practice starts.</p>
+            <div class="player" data-attempt="1"></div>
+          </article>
+          <article id="at-3">
+            <h3><span class="when">23:26 to 00:21</span> Practice: 70 layouts in 56 minutes</h3>
+            <p>Neon may start again as often as it likes, and ask the simulator what really happened. It writes a program, tries it, and repairs it.
+              The first 15 layouts all end without a tower.</p>
+            <div class="towers" id="practice" role="img"></div>
+            <p class="key"><span id="key"></span> Each one is a layout, as it ended. Some of the later ones were meant to fail:
+              Neon set up wrong towers to see whether its program would notice.</p>
+          </article>
+          <article id="at-4">
+            <h3><span class="when">00:21 to 00:24</span> The test: 20 of 20</h3>
+            <p>The program runs alone, without an AI, on 20 layouts it has never seen. It needs 18, and it must never say “done” when it isn't.</p>
+            <div class="towers" id="test" role="img"></div>
+          </article>
+          <article id="at-5">
+            <h3><span class="when">00:24 to 00:26</span> Third try: done, for 8 cents</h3>
+            <p>Helium gets the new skill, runs it once and checks the result. The camera check confirms the tower.</p>
+            <div class="player" data-attempt="2"></div>
+            <p class="small">This was a hard start, with blue lying against green. Run again from there without an AI, the program worked 5 of 9 times, and
+              said “not done” the other 4.</p>
+          </article>
+        </div>
+      <div class="aside">
+        <h3>It doesn't always go like this</h3>
+        <p>Two more jobs with the same task followed, with up to $4 for a try. In one, Helium built the tower alone on its first try, for $1.22. The other took
+          4 hours and $17.82: the camera check missed a finished tower, and the first program passed only 17 of 20 and was refused. The second passed all 20.</p>
+      </div>
+    </section>
+
+    <section id="fixes">
+      <div class="head">
+      <h2>The old program guessed how a block was turned. The new one measures it.</h2>
+      <p class="lead">In an earlier run, Neon had written a program that worked most of the time. It then got reports of the failures and repaired it. Both versions
+        start here from the same layout. Drag either picture to turn both.</p>
+      </div>
+      <div class="bar">
+        <div class="choice" role="group" aria-label="Layout"><button type="button" data-layout="38" aria-pressed="true">Layout 38</button><button type="button" data-layout="17" aria-pressed="false">Layout 17</button></div>
+        <button id="play" type="button" class="primary">Play</button>
+        <input id="scrub" type="range" min="0" max="1" step="0.001" value="0" aria-label="Time in the recording">
+        <label>Speed <select id="speed"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option></select></label>
+      </div>
+      <div class="pair">
+        <figure><canvas id="old" aria-label="The first program, in 3D"></canvas><figcaption><strong>First program</strong><span id="old-says" role="status"></span></figcaption></figure>
+        <figure><canvas id="new" aria-label="The repaired program, in 3D"></canvas><figcaption><strong>Repaired program</strong><span id="new-says" role="status"></span></figcaption></figure>
+      </div>
+      <p class="small" id="layout-score"></p>
+      <p>The first program tried three fixed angles. A badly gripped block slips, or lands crooked. The repaired one measures the angle in the
+        camera picture and turns the gripper to match. It also corrects for the arm sagging as it reaches out, and swings sideways high above the tower.</p>
+      <details><summary>Compare how the two programs pick up a block</summary>
+        <div class="codes"><div><h4>First program</h4><pre id="grasp-old" tabindex="0"></pre></div><div><h4>Repaired program</h4><pre id="grasp-new" tabindex="0"></pre></div></div></details>
+      <p class="small">These are new recordings without an AI, on two layouts picked because the first program often failed there. On 24 other
+        layouts it worked 21 times, and the repaired one 24 times.</p>
+    </section>
+
+    <section id="skills">
+      <div class="head">
+      <h2>Four programs, no human edits</h2>
+      <p class="lead">A skill is a note for the next AI, and a program that needs no AI. Open one to read both.</p>
+      </div>
+      <div id="skill-list"></div>
+    </section>
+
+    <section id="results">
+      <div class="head">
+      <h2>With a skill, a tower costs 6 to 15 cents. Without one, 80 cents or more.</h2>
+      <p class="lead">Building the tower with and without a skill, on the same five layouts.</p>
+      </div>
+      <div class="scroll"><table id="result-table"></table></div>
+      <p class="small">Outlined bars: without a skill. Five tries each, so small differences mean nothing. Costs are average list prices for one try, without the practice. Tries without a skill were cut off at $1,
+        and both of Opus 5.6's failures came as it reached that limit. Sonnet 5.6 needed no practice, so it has no skill of its own.</p>
+    </section>
+
+    <section id="try">
+      <div class="head">
+      <h2>How far can you move the board before the arm misses?</h2>
+      <p class="lead">The same simulator, running in your browser and without an AI. Here the arm holds a stylus and
+        presses the reset button on a dev board.</p>
+      </div>
+      <div class="sim">
+        <div class="view">
+          <canvas id="view" aria-label="The simulated arm. Drag to look around. The inset is its wrist camera."></canvas>
+          <p id="loading" role="status">Loading the simulator…</p>
+          <p id="board" role="status"></p>
+        </div>
+        <div class="panel">
+          <div class="presets" role="group" aria-label="Experiments">
+            <button type="button" data-preset="2,2,taught">Board moved up to 2 mm</button>
+            <button type="button" data-preset="10,5,taught">Board moved up to 10 mm</button>
+            <button type="button" data-preset="10,5,exact">10 mm, but the arm knows where it is</button>
+          </div>
+          <p id="status" role="status"></p>
+          <button type="button" id="stop" hidden>Stop</button>
+          <div id="result" hidden></div>
+          <details id="more"><summary>Set up your own experiment</summary>
+            <form id="form">
+              <div class="fields">
+                <label>Scene <select id="scene"><option value="sophia">Dev board</option><option value="tabletop">Blocks</option></select></label>
+                <label id="target-field">Button <select id="target"></select></label>
+                <label>Method <select id="who"><option value="taught">Saved poses (blind)</option><option value="exact">Perfect sight</option></select></label>
+                <label>Moved up to (mm) <input id="position_mm" type="number" min="0" max="40" step="0.5" value="2"></label>
+                <label>Turned up to (°) <input id="angle_deg" type="number" min="0" max="45" step="1" value="2"></label>
+                <label>Motor strength ± % <input id="motors" type="number" min="0" max="50" step="5" value="0"></label>
+                <label>Trials <input id="trials" type="number" min="1" max="500" value="20"></label>
+              </div>
+              <div class="row"><button class="primary" id="run">Run</button><button type="button" id="watch">Watch one trial</button></div>
+            </form>
+            <div class="row"><button type="button" id="export">Export experiment</button><button type="button" id="import">Import</button>
+              <input id="file" type="file" accept=".json,application/json" hidden></div>
+          </details>
+          <details><summary>Move the arm yourself</summary><div id="joints"></div><button type="button" id="reset">Reset the scene</button></details>
+        </div>
+      </div>
+    </section>
+
+    <section id="limits">
+      <h2>None of this has run on the real arm yet</h2>
+      <div class="columns">
+        <p>Everything here is simulated, and some of its numbers are estimates, such as the motors' friction and how well the fingers grip.</p>
+        <p>Five tries for each model and three complete jobs are a small sample.</p>
+        <p>A program that passed its test can still fail from a start the test didn't cover, such as a block tipped on its side.</p>
+        <p>Practice needs a simulated scene and a way to tell whether the task was done. People still build both, for every task.</p>
+      </div>
     </section>
   </main>
+
+  <footer>
+    <p>The idea of learning skills from recorded failures, and the shape of this page, follow NVIDIA's <a href="https://research.nvidia.com/labs/gear/aspire/">ASPIRE</a>. This is an
+      independent project, not connected with NVIDIA, Google, Anthropic or Unitree.</p>
+    <p>Physics by <a href="https://mujoco.org">MuJoCo</a>, 3D by <a href="https://threejs.org">three.js</a>. <a href="https://github.com/eric-juu/robot_arm_vla_ros2">Code on GitHub</a></p>
+  </footer>
   <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -5,18 +5,24 @@ import {OrbitControls} from "./vendor/OrbitControls.js";
 const INSET = 0.3;          // the wrist camera's share of the width
 
 export class View {
-  constructor(canvas) {
+  // options: inset (the wrist camera in a corner, default yes), background, haze (from and to which distance, m), from and at (where the camera is and looks)
+  constructor(canvas, {inset = true, background = "#c9c9c2", haze = null, from = [0.72, -0.56, 0.5], at = [0.17, 0, 0.1]} = {}) {
     this.canvas = canvas;
+    this.inset = inset;
+    this.background = background;
+    this.haze = haze;
     this.renderer = new THREE.WebGLRenderer({canvas, antialias: true});
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.camera = new THREE.PerspectiveCamera(36, 4 / 3, 0.01, 20);
     this.camera.up.set(0, 0, 1);
-    this.camera.position.set(0.72, -0.56, 0.5);
+    this.camera.position.set(...from);
     this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.target.set(0.17, 0, 0.1);
+    this.controls.target.set(...at);
     this.controls.minDistance = 0.12;
     this.controls.maxDistance = 2;
+    this.controls.enableZoom = this.controls.enablePan = false;         // the page has to stay scrollable over the picture
+    canvas.style.touchAction = "pan-y";
     this.wrist = new THREE.PerspectiveCamera(50, 4 / 3, 0.005, 10);
     this.wrist.matrixAutoUpdate = false;
   }
@@ -24,7 +30,8 @@ export class View {
   load(world) {
     this.scene?.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
     const scene = this.scene = new THREE.Scene(), {model, about} = world;
-    scene.background = new THREE.Color("#c9c9c2");
+    scene.background = new THREE.Color(this.background);
+    if (this.haze) scene.fog = new THREE.Fog(this.background, ...this.haze);        // the table's far edge fades away
     this.ambient = new THREE.HemisphereLight(0xffffff, 0xb0a090, 1.7);
     this.sun = new THREE.DirectionalLight(0xffffff, 2);
     this.sun.position.set(0.05, 0.6, 1.4);
@@ -125,12 +132,19 @@ export class View {
       material.color.setRGB(...color, THREE.SRGBColorSpace);
       material.emissive.setRGB(...(on ? color : [0, 0, 0]), THREE.SRGBColorSpace);
     }
-    const w = this.canvas.clientWidth, h = Math.round(w * 3 / 4), r = this.renderer;
-    if (this.width !== w) { this.width = w; r.setSize(w, h, false); }
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight, r = this.renderer;
+    if (!w || !h) return;
+    if (this.width !== w || this.height !== h) {
+      this.width = w; this.height = h;
+      r.setSize(w, h, false);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+    }
     this.controls.update();
     r.setScissorTest(true);
     r.setViewport(0, 0, w, h); r.setScissor(0, 0, w, h);
     r.render(this.scene, this.camera);
+    if (!this.inset) return;
     const iw = Math.round(w * INSET), ih = Math.round(iw * 3 / 4), gap = 10;
     r.setViewport(gap, h - ih - gap, iw, ih); r.setScissor(gap, h - ih - gap, iw, ih);
     r.render(this.scene, this.wrist);
