@@ -27,17 +27,17 @@
       <p id="wrist" hidden><span>Wrist camera</span></p>
       <div class="opening">
         <h1 id="title">Move the board, then press reset</h1>
-        <p>A simulated Unitree K1 arm, running in your browser. No AI is used in this part.</p>
+        <p>A simulated Unitree K1 arm, running in your browser. No AI is running here.</p>
       </div>
       <div class="desk">
         <fieldset id="who"><legend>How does the arm know where to go?</legend>
           <label><input type="radio" name="who" value="taught" checked><span><strong>Saved position</strong> The arm repeats a saved move.</span></label>
           <label><input type="radio" name="who" value="exact"><span><strong>Exact position</strong> The simulator tells the arm.</span></label>
-          <label id="skill"><input type="radio" name="who" value="skill"><span><strong>Skill</strong> A program finds the board with the camera (recording, double speed).</span></label>
+          <label><input type="radio" name="who" value="skill"><span><strong>Skill</strong> <span id="skill-about">A program finds the board with the camera (recording, double speed).</span></span></label>
         </fieldset>
         <div class="row"><button class="primary" id="go" type="button" disabled>Press reset</button><button id="back" type="button" disabled>Put it back</button></div>
         <p id="says" role="status">Loading the simulator (about 5 MB)…</p>
-        <div class="nudge" id="places" role="group" aria-label="Where the board is" hidden><button type="button">Place 1</button><button type="button">Place 2</button><button type="button">Place 3</button><button type="button">Place 4</button></div>
+        <div class="nudge" id="places" role="group" aria-label="Where it is" hidden><button type="button">Place 1</button><button type="button">Place 2</button><button type="button">Place 3</button><button type="button">Place 4</button></div>
         <div class="nudge" id="nudge" role="group" aria-label="Move it without dragging">
           <button type="button" data-nudge="left" aria-label="Move left">←</button><button type="button" data-nudge="up" aria-label="Move back">↑</button><button type="button" data-nudge="down" aria-label="Move forward">↓</button><button type="button" data-nudge="right" aria-label="Move right">→</button><button type="button" data-nudge="turn" aria-label="Turn by 5 degrees">Turn</button>
           <span id="offset"></span>

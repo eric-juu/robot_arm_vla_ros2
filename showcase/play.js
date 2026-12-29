@@ -1,5 +1,5 @@
 // The simulator to play with: drag the board or the block, and let the arm go for it. A skill needs the camera pictures that
-// only the full simulator makes, so its runs are recordings (k1_agent/record.py), with the board in one of four places.
+// only the full simulator makes, so its runs are recordings (k1_agent/record.py), with the board or the block in one of four places.
 import {openRecording, openWorld} from "./player.js";
 import {prepare, runTick, stepToward} from "./sim.js";
 import {View} from "./draw.js";
@@ -7,12 +7,14 @@ import {View} from "./draw.js";
 const $ = (id) => document.getElementById(id);
 const FIRST = "sophia";                 // the scene the page opens with: "sophia" (the dev board) or "tabletop" (a block)
 const WORDS = {
-  sophia: {title: "Move the board, then press reset", go: "Press reset", swap: "Use a block instead", thing: "board"},
-  tabletop: {title: "Move the block, then pick it up", go: "Pick it up", swap: "Use the dev board instead", thing: "block"},
+  sophia: {title: "Move the board, then press reset", go: "Press reset", swap: "Use a block instead", thing: "board",
+    skill: "A program finds the board with the camera (recording, double speed).", goSkill: "Press reset", tapes: "press"},
+  tabletop: {title: "Move the block, then pick it up", go: "Pick it up", swap: "Use the dev board instead", thing: "block",
+    skill: "A program written by an AI finds the block with the camera, and stacks it on the blue one (recording, double speed).", goSkill: "Stack it", tapes: "stack"},
 };
 const MOST = 0.04, TICK = 0.05;         // how far from its saved place a thing may go, m; and s between commands
 const name = (target) => target.toUpperCase().replace("_", " ");
-const worlds = {}, tapes = [];
+const worlds = {}, tapes = {};
 let view, world, live = null, wanted = null, gripper = 1, running = false, cancelled = false;
 let place = {x: 0, y: 0, yaw: 0}, moved = false, held = null, chosen = 0;
 
@@ -24,14 +26,13 @@ async function openScene(scene) {
   if (!worlds[scene]) tell("Loading the simulator (about 5 MB)…");
   world = worlds[scene] ??= await openWorld(scene);
   const words = WORDS[scene], {about} = world;
-  $("title").textContent = words.title; $("go").textContent = words.go; $("swap").textContent = words.swap;
+  $("title").textContent = words.title; $("swap").textContent = words.swap;
   view.load(world);
   const [x, y] = about.subject.xyz, half = (about.subject.size || [])[0] / 2;
   view.mark(world.board ? [[0, 0], [about.size[0], 0], about.size, [0, about.size[1]]].map(([a, b]) => world.onBoard(about.subject, a, b, 0)) :
     [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + a * half, y + b * half]), 0.0016, color("--ink"));
-  $("skill").hidden = !world.board;
-  if (who() === "skill") document.querySelector("[name=who][value=taught]").checked = true;
-  showWays();
+  $("skill-about").textContent = words.skill;
+  chosen = 0;
   putBack();
 }
 
@@ -104,10 +105,11 @@ $("view").addEventListener("keydown", (e) => {
 $("back").addEventListener("click", putBack);
 $("swap").addEventListener("click", () => {
   busy(true);
-  openScene(world.about.scene === "sophia" ? "tabletop" : "sophia").catch(failed).finally(() => { busy(false); showPlace(); });
+  openScene(world.about.scene === "sophia" ? "tabletop" : "sophia").then(() => { busy(false); showPlace(); if (who() === "skill") return choose(0); }).catch(failed);
 });
 for (const r of document.querySelectorAll("[name=who]")) r.addEventListener("change", () => {
   showWays();
+  busy(false);
   if (who() === "skill") choose(chosen); else { showPlace(); hasMoved(); }
 });
 
@@ -120,19 +122,26 @@ function showWays() {
 }
 async function choose(i) {
   chosen = i;
+  const {tapes: kind, thing} = WORDS[world.about.scene], name = `${kind}-${i + 1}`;
   [...$("places").children].forEach((b, k) => b.setAttribute("aria-pressed", k === i));
   busy(true);
   try {
-    const tape = await (tapes[i] ??= openRecording(`press-${i + 1}`)), {x, y, yaw} = tape.change;
+    const tape = await (tapes[name] ??= openRecording(name)), {x, y, yaw} = tape.change;
     put(x, y, yaw);
     moved = true;
-    tell("The skill doesn't know where the board is. It has to look.");
-  } catch (e) { tapes[i] = undefined; tell(`The recording could not be loaded: ${e.message}`); }
+    tell(`The skill doesn't know where the ${thing} is. It has to look.`);
+  } catch (e) { tapes[name] = undefined; tell(`The recording could not be loaded: ${e.message}`); }
   busy(false);
   showPlace();
 }
 [...$("places").children].forEach((b, i) => b.addEventListener("click", () => choose(i)));
 function caption(tape, seconds) {
+  if (!world.board) {
+    if (seconds >= tape.length) return tape.ok ? "Done. The red block is on the blue one." : "Failed. The red block is not on the blue one.";
+    const step = tape.events.findLast(([t]) => t <= seconds)?.[1] || "";
+    return step.startsWith("picking") ? "Found it. Picking it up…" : step.startsWith("carrying") ? "Carrying it to the blue block…" :
+      step.startsWith("letting") ? "Letting go…" : step.startsWith("measuring") ? "Checking the result with the camera…" : "Looking for the blocks…";
+  }
   if (seconds >= tape.length) return tape.ok ? "Pressed RST. The skill found the board by itself." : "Missed. The skill did not press RST.";
   const past = (word) => tape.events.some(([t, text]) => t <= seconds && text.includes(word));
   if (past("booted")) return "Checking the lights…";
@@ -144,7 +153,7 @@ function caption(tape, seconds) {
 function playTape(passed) {                             // at double speed
   const {tape} = live, end = cancelled || (live.time += 2 * passed) >= tape.length;
   tape.pose(world, live.time);
-  world.board.lit = new Set(tape.lights.findLast(([t]) => t <= live.time)?.[1] || []);
+  if (world.board) world.board.lit = new Set(tape.lights.findLast(([t]) => t <= live.time)?.[1] || []);
   tell(cancelled ? "Stopped." : caption(tape, live.time));
   if (!end) return;
   world.target = world.joints();
@@ -167,7 +176,7 @@ function start(spec) {
   tell(world.board ? "Pressing…" : "Picking it up…");
 }
 async function playSkill() {
-  const tape = await tapes[chosen];
+  const tape = await tapes[`${WORDS[world.about.scene].tapes}-${chosen + 1}`];
   if (!tape || running) return;
   put(place.x, place.y, place.yaw);
   live = {tape, time: 0};
@@ -193,7 +202,7 @@ function busy(on) {
   running = on;
   for (const b of document.querySelectorAll("#swap, #back, #places button, [data-nudge], [name=who]")) b.disabled = on;
   $("go").disabled = on && !live;
-  $("go").textContent = live ? "Stop" : WORDS[world.about.scene].go;
+  $("go").textContent = live ? "Stop" : WORDS[world.about.scene][who() === "skill" ? "goSkill" : "go"];
 }
 
 // ---- drawing ----

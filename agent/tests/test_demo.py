@@ -43,6 +43,19 @@ def test_the_skill_really_found_the_board(number):
     assert recording["lights"][-1][1] == ["fpga_b red", "soc_a green"]
 
 
+@pytest.mark.parametrize("number", [1, 2, 3, 4])
+def test_the_skill_really_stacked_the_block(number):
+    from k1_agent.sim import physics, scene
+
+    with open(os.path.join(STORY, f"stack-{number}.json"), encoding="utf-8") as f:
+        recording = json.load(f)
+    world = physics.World(scene.Scene.from_spec("tabletop").objects)
+    world.data.qpos[:] = [sum(change) / recording["scale"] for change in zip(*recording["frames"])]
+    mujoco.mj_forward(world.model, world.data)
+    assert experiments.judge(world, {"scene": "tabletop", "target": experiments.STACK})["ok"]
+    assert recording["ok"] and recording["returned"]["task_done"] is True and not recording["error"]
+
+
 def test_everything_the_story_shows_is_there():
     with open(os.path.join(STORY, "story.json"), encoding="utf-8") as f:
         story = json.load(f)
