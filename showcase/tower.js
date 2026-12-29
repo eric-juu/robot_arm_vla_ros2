@@ -4,8 +4,8 @@ import {openRecording, openWorld} from "./player.js";
 
 const $ = (id) => document.getElementById(id);
 export async function startTower() {
-  const world = await openWorld("tower"), table = getComputedStyle(document.documentElement).getPropertyValue("--table").trim();
-  const looks = {background: table, haze: [0.9, 1.5], from: [0.74, -0.5, 0.42], at: [0.14, 0, 0.125]}, sides = {old: new View($("old"), looks), new: new View($("new"), looks)};
+  const world = await openWorld("tower"), color = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const looks = {background: color("--table"), lines: color("--grid"), haze: [0.9, 1.5], from: [0.74, -0.5, 0.42], at: [0.14, 0, 0.125]}, sides = {old: new View($("old"), looks), new: new View($("new"), looks)};
   const seen = new Set(), watcher = new IntersectionObserver((entries) => { for (const e of entries) seen[e.isIntersecting ? "add" : "delete"](e.target); });
   for (const v of Object.values(sides)) { v.load(world); watcher.observe(v.canvas); }
 

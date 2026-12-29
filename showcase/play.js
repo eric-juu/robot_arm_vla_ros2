@@ -1,5 +1,6 @@
-// The simulator to play with: drag the board or the block, and let the arm go for it.
-import {openWorld} from "./player.js";
+// The simulator to play with: drag the board or the block, and let the arm go for it. A skill needs the camera pictures that
+// only the full simulator makes, so its runs are recordings (k1_agent/record.py), with the board in one of four places.
+import {openRecording, openWorld} from "./player.js";
 import {prepare, runTick, stepToward} from "./sim.js";
 import {View} from "./draw.js";
 
@@ -11,11 +12,12 @@ const WORDS = {
 };
 const MOST = 0.04, TICK = 0.05;         // how far from its saved place a thing may go, m; and s between commands
 const name = (target) => target.toUpperCase().replace("_", " ");
-const worlds = {};
+const worlds = {}, tapes = [];
 let view, world, live = null, wanted = null, gripper = 1, running = false, cancelled = false;
-let place = {x: 0, y: 0, yaw: 0}, moved = false, held = null;
+let place = {x: 0, y: 0, yaw: 0}, moved = false, held = null, chosen = 0;
 
 const tell = (text) => { if ($("says").textContent !== text) $("says").textContent = text; };
+const color = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const who = () => document.querySelector("[name=who]:checked").value;
 
 async function openScene(scene) {
@@ -26,7 +28,10 @@ async function openScene(scene) {
   view.load(world);
   const [x, y] = about.subject.xyz, half = (about.subject.size || [])[0] / 2;
   view.mark(world.board ? [[0, 0], [about.size[0], 0], about.size, [0, about.size[1]]].map(([a, b]) => world.onBoard(about.subject, a, b, 0)) :
-    [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + a * half, y + b * half]), 0.0016, getComputedStyle(document.documentElement).getPropertyValue("--ink").trim());
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + a * half, y + b * half]), 0.0016, color("--ink"));
+  $("skill").hidden = !world.board;
+  if (who() === "skill") document.querySelector("[name=who][value=taught]").checked = true;
+  showWays();
   putBack();
 }
 
@@ -45,7 +50,7 @@ function put(x, y, yaw) {
 function showPlace() {
   const mm = Math.round(Math.hypot(place.x, place.y) * 1000), turned = Math.round(Math.abs(place.yaw) * 180 / Math.PI), away = mm > 0 || turned > 0;
   $("offset").textContent = away ? `Moved ${mm} mm${turned ? `, turned ${turned}°` : ""}` : "";
-  $("back").disabled = running || !away;
+  $("back").disabled = running || !away || who() === "skill";
   view.outline.visible = away;
 }
 function putBack() {
@@ -65,6 +70,7 @@ function drag(canvas) {
   canvas.addEventListener("pointerdown", (e) => {
     const at = !running && world && view.touches(e);
     if (!at) return;
+    if (who() === "skill") return tell("The skill is a recording. Pick one of the four places.");
     held = {height: at.z, x: place.x - at.x, y: place.y - at.y};
     view.controls.enabled = false;
     canvas.setPointerCapture(e.pointerId);
@@ -80,7 +86,7 @@ function drag(canvas) {
   canvas.addEventListener("touchstart", (e) => { if (held) e.preventDefault(); }, {passive: false});      // drag it, don't scroll the page
 }
 function nudge(way) {
-  if (running || !world) return;
+  if (running || !world || who() === "skill") return;
   if (way === "turn" || way === "turn back") {
     const next = place.yaw + (way === "turn" ? 1 : -1) * Math.PI / 36;
     put(place.x, place.y, way === "turn" && next > Math.PI / 4 + 1e-6 ? -Math.PI / 4 : next);
@@ -100,7 +106,54 @@ $("swap").addEventListener("click", () => {
   busy(true);
   openScene(world.about.scene === "sophia" ? "tabletop" : "sophia").catch(failed).finally(() => { busy(false); showPlace(); });
 });
-for (const r of document.querySelectorAll("[name=who]")) r.addEventListener("change", () => { if (world && !running) hasMoved(); });
+for (const r of document.querySelectorAll("[name=who]")) r.addEventListener("change", () => {
+  showWays();
+  if (who() === "skill") choose(chosen); else { showPlace(); hasMoved(); }
+});
+
+// ---- the skill's recordings ----
+
+function showWays() {
+  const skill = who() === "skill";
+  $("places").hidden = !skill;
+  $("nudge").hidden = skill;
+}
+async function choose(i) {
+  chosen = i;
+  [...$("places").children].forEach((b, k) => b.setAttribute("aria-pressed", k === i));
+  busy(true);
+  try {
+    const tape = await (tapes[i] ??= openRecording(`press-${i + 1}`)), {x, y, yaw} = tape.change;
+    put(x, y, yaw);
+    moved = true;
+    tell("The skill doesn't know where the board is. It has to look.");
+  } catch (e) { tapes[i] = undefined; tell(`The recording could not be loaded: ${e.message}`); }
+  busy(false);
+  showPlace();
+}
+[...$("places").children].forEach((b, i) => b.addEventListener("click", () => choose(i)));
+function caption(tape, seconds) {
+  if (seconds >= tape.length) return tape.ok ? "Pressed RST. The skill found the board by itself." : "Missed. The skill did not press RST.";
+  const past = (word) => tape.events.some(([t, text]) => t <= seconds && text.includes(word));
+  if (past("booted")) return "Checking the lights…";
+  if (past("rst pressed")) return "Pressed RST.";
+  if (!past("board moved")) return "Looking for the board…";
+  const {moved_x_mm: x, moved_y_mm: y, turned_deg: turned} = tape.returned;
+  return `Found it: moved ${Math.round(Math.hypot(x, y))} mm, turned ${Math.round(Math.abs(turned))}°.`;
+}
+function playTape(passed) {                             // at double speed
+  const {tape} = live, end = cancelled || (live.time += 2 * passed) >= tape.length;
+  tape.pose(world, live.time);
+  world.board.lit = new Set(tape.lights.findLast(([t]) => t <= live.time)?.[1] || []);
+  tell(cancelled ? "Stopped." : caption(tape, live.time));
+  if (!end) return;
+  world.target = world.joints();
+  world.data.qvel.fill(0);
+  wanted = [...world.target];
+  live = null;
+  busy(false);
+  showPlace();
+}
 
 // ---- one go, live ----
 
@@ -113,9 +166,18 @@ function start(spec) {
   busy(true);
   tell(world.board ? "Pressing…" : "Picking it up…");
 }
+async function playSkill() {
+  const tape = await tapes[chosen];
+  if (!tape || running) return;
+  put(place.x, place.y, place.yaw);
+  live = {tape, time: 0};
+  cancelled = false;
+  busy(true);
+}
 $("go").addEventListener("click", () => {
   if (live) { cancelled = true; return; }
   moved = true;
+  if (who() === "skill") return playSkill();
   start({scene: world.about.scene, target: world.board ? "rst" : world.about.targets[0], who: who()});
 });
 function verdict({ok, outcome}, spec) {
@@ -129,7 +191,7 @@ function verdict({ok, outcome}, spec) {
 
 function busy(on) {
   running = on;
-  for (const b of document.querySelectorAll("#swap, #back, [data-nudge]")) b.disabled = on;
+  for (const b of document.querySelectorAll("#swap, #back, #places button, [data-nudge], [name=who]")) b.disabled = on;
   $("go").disabled = on && !live;
   $("go").textContent = live ? "Stop" : WORDS[world.about.scene].go;
 }
@@ -142,6 +204,7 @@ function frame(now) {
   if (!world || !(near || live) ) return;
   now /= 1000;
   clock = Math.max(clock, now - 0.15);                  // after a pause, don't race to catch up
+  if (live?.tape) { playTape(now - clock); clock = now; }
   while (clock < now) {
     if (live) {
       runTick(world, live.script);
@@ -172,7 +235,7 @@ function failed(error) { tell(`The simulator could not start: ${error.message}. 
 export async function startPlay() {
   try {
     const narrow = innerWidth < 900;
-    view = new View($("view"), {background: getComputedStyle(document.documentElement).getPropertyValue("--table").trim(), haze: [0.9, 1.6], inset: narrow ? 0.3 : 0.17,
+    view = new View($("view"), {background: color("--table"), lines: color("--grid"), haze: [0.9, 1.6], inset: narrow ? 0.3 : 0.17,
       from: narrow ? [0.8, -0.5, 0.46] : [0.8, -0.62, 0.42], at: narrow ? [0.15, 0, 0.13] : [0.1, -0.16, 0.13]});
     drag($("view"));
     new IntersectionObserver((entries) => { near = entries.at(-1).isIntersecting; }).observe($("view"));

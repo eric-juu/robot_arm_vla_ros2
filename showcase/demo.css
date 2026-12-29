@@ -1,7 +1,7 @@
 @font-face { font-family: Archivo; src: url("vendor/archivo.woff2") format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
-/* Sand is the table the arm works on, and only where something is live or was recorded. Grey is for reading. Red, green and
-   blue are only ever blocks. */
-:root { color-scheme: light; --table: #c8a985; --bench: #dfe3e1; --raised: #eef0ef; --line: #a9b1ae; --ink: #171a1c; --muted: #4a5253;
+/* UC Berkeley's colours (brand.berkeley.edu): Berkeley Blue for text and lines, California Gold for what starts something, and
+   Blue Light for the simulator's table. The small red, green and blue squares are the simulated blocks, in their own colours. */
+:root { color-scheme: light; --ink: #002676; --gold: #fdb515; --table: #9fd1ff; --grid: #ffffff; --bench: #ffffff; --raised: #ffffff; --line: #9fd1ff; --muted: var(--ink);
   --red: #c4322c; --green: #23793c; --blue: #2c55c4; --gap: clamp(20px, 5vw, 76px); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -19,9 +19,10 @@ canvas { display: block; width: 100%; background: var(--table); cursor: grab; }
 canvas:active { cursor: grabbing; }
 button { font: inherit; font-size: 16px; min-height: 42px; padding: 7px 15px; border: 1px solid var(--ink); border-radius: 4px; background: transparent; color: inherit; }
 button { cursor: pointer; }
-button:hover:not(:disabled) { background: rgb(23 26 28 / .1); }
+button:hover:not(:disabled) { background: rgb(0 38 118 / .1); }
 button:disabled { opacity: .45; cursor: default; }
-button.primary, button.primary:hover:not(:disabled) { background: var(--ink); color: var(--raised); font-weight: 600; }
+button.primary { background: var(--gold); font-weight: 640; }
+button.primary:hover:not(:disabled) { background: #ffc31b; }
 button.link { border: 0; padding: 0; min-height: 32px; text-decoration: underline; text-underline-offset: 3px; justify-self: start; }
 button.link:hover:not(:disabled) { background: none; text-decoration-thickness: 2px; }
 input[type=range] { accent-color: var(--ink); min-width: 0; width: 100%; height: 28px; margin: 0; }
@@ -63,17 +64,18 @@ input[type=range] { accent-color: var(--ink); min-width: 0; width: 100%; height:
 .opening p { max-width: 42ch; }
 .desk { bottom: clamp(20px, 4vh, 44px); }
 .desk > * { pointer-events: auto; }
-#who { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-width: 0; }
+#who { display: grid; gap: 6px; min-width: 0; }
 #who legend { padding: 0; margin-bottom: 8px; font-weight: 640; }
 #who label { position: relative; display: grid; cursor: pointer; }
 #who input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
-#who span { border: 2px solid var(--ink); border-radius: 4px; padding: 9px 13px 11px; font-size: 15px; line-height: 1.38; }
-#who strong { display: block; font-size: 17px; }
+#who span { border: 2px solid var(--ink); border-radius: 4px; padding: 7px 13px 8px; font-size: 16px; line-height: 1.38; background: rgb(255 255 255 / .55); }
+#who strong { margin-right: 6px; }
 #who input:checked + span { background: var(--ink); color: var(--raised); }
 #who input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 3px; }
 #says { min-height: 3.1em; max-width: 36ch; font-size: 19px; line-height: 1.4; font-weight: 560; pointer-events: none; }
 .nudge { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .nudge button { min-width: 42px; padding: 7px 10px; }
+.nudge button[aria-pressed=true], .nudge button[aria-pressed=true]:hover { background: var(--ink); color: var(--raised); }
 #offset { font-stretch: 85%; font-variant-numeric: tabular-nums; margin-left: 8px; }
 #hint { position: absolute; left: 0; top: 0; pointer-events: none; }
 #hint { width: max-content; background: var(--ink); color: var(--raised); padding: 4px 11px; border-radius: 4px; font-size: 16px; font-weight: 600; margin: -46px 0 0 -40px; }
@@ -139,7 +141,7 @@ td .tower { width: 26px; height: 25px; }
 .bars { width: 38%; }
 .track { display: inline-block; width: calc(100% - 66px); margin-right: 12px; vertical-align: middle; }
 .cost { display: block; height: 14px; border: 2px solid var(--ink); }
-.cost.on { background: var(--ink); }
+.cost.on { background: var(--gold); }
 #results .small { max-width: 80ch; }
 #results h3 { margin-top: 44px; }
 #results ul { padding-left: 1.2em; margin-top: 10px; max-width: 80ch; display: grid; gap: 6px; }

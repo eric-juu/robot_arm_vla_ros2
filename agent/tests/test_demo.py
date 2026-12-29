@@ -1,5 +1,6 @@
 """The public demo's browser code gives the same trials the same outcome as Python. Needs Node, and the network once."""
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -28,6 +29,18 @@ def test_a_recording_ends_as_it_says(name):
     verdict = experiments.judge(world, {"scene": "tower", "target": experiments.TOWER})
     assert verdict == {"ok": recording["ok"], "outcome": recording["outcome"]}
     assert recording["ok"] == (not name.startswith("old"))
+
+
+@pytest.mark.parametrize("number", [1, 2, 3, 4])
+def test_the_skill_really_found_the_board(number):
+    with open(os.path.join(STORY, f"press-{number}.json"), encoding="utf-8") as f:
+        recording = json.load(f)
+    returned, change = recording["returned"], recording["change"]
+    assert recording["ok"] and returned["press"] == "confirmed" and not recording["error"]
+    assert [returned["moved_x_mm"], returned["moved_y_mm"]] == pytest.approx([1000 * change["x"], 1000 * change["y"]], abs=1)
+    assert returned["turned_deg"] == pytest.approx(math.degrees(change["yaw"]), abs=1)
+    assert [text for _, text in recording["events"]].count("rst pressed") == 1
+    assert recording["lights"][-1][1] == ["fpga_b red", "soc_a green"]
 
 
 def test_everything_the_story_shows_is_there():

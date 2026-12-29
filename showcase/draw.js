@@ -3,11 +3,12 @@ import * as THREE from "three";
 import {OrbitControls} from "./vendor/OrbitControls.js";
 
 export class View {
-  // options: inset (the wrist camera in the top right corner: its share of the width, 0 for none), background, haze (from and to which distance, m), from and at (where the camera is and looks)
-  constructor(canvas, {inset = 0, background = "#c9c9c2", haze = null, from = [0.72, -0.56, 0.5], at = [0.17, 0, 0.1]} = {}) {
+  // options: inset (the wrist camera in the top right corner: its share of the width, 0 for none), background (also the table), lines (on the table), haze (from and to which distance, m), from and at (where the camera is and looks)
+  constructor(canvas, {inset = 0, background = "#ffffff", lines = "#cccccc", haze = null, from = [0.72, -0.56, 0.5], at = [0.17, 0, 0.1]} = {}) {
     this.canvas = canvas;
     this.inset = inset;
     this.background = background;
+    this.lines = lines;
     this.haze = haze;
     this.renderer = new THREE.WebGLRenderer({canvas, antialias: true});
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -32,7 +33,7 @@ export class View {
     const scene = this.scene = new THREE.Scene(), {model, about} = world;
     scene.background = new THREE.Color(this.background);
     if (this.haze) scene.fog = new THREE.Fog(this.background, ...this.haze);        // the table's far edge fades away
-    this.ambient = new THREE.HemisphereLight(0xffffff, 0xb0a090, 1.7);
+    this.ambient = new THREE.HemisphereLight(0xffffff, 0xb0b0b0, 1.7);
     this.sun = new THREE.DirectionalLight(0xffffff, 2);
     this.sun.position.set(0.05, 0.6, 1.4);
     this.sun.target.position.set(0.25, 0, 0);
@@ -138,8 +139,8 @@ export class View {
   grid() {
     const canvas = document.createElement("canvas"), pen = canvas.getContext("2d");
     canvas.width = canvas.height = 128;
-    pen.fillStyle = "#c8a882"; pen.fillRect(0, 0, 128, 128);
-    pen.strokeStyle = "#b09473"; pen.lineWidth = 3; pen.strokeRect(0, 0, 128, 128);
+    pen.fillStyle = this.background; pen.fillRect(0, 0, 128, 128);
+    pen.strokeStyle = this.lines; pen.lineWidth = 2; pen.strokeRect(0, 0, 128, 128);
     const texture = this.finish(new THREE.CanvasTexture(canvas));
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.repeat.set(16, 20);
