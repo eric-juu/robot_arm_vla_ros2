@@ -117,8 +117,8 @@
         <li><strong>The skill is tested</strong> without AI on new layouts, and accepted only if it passes.</li>
         <li><strong>It goes back to the job</strong> with the new skill. If that keeps failing too, it practises once more with what went wrong. If something looks broken or nothing helps, it asks for a person.</li>
       </ol>
-      <label class="field">Job <select id="j-task"></select></label>
-      <label class="field">Instruction <textarea id="j-prompt" rows="3" maxlength="2000"></textarea></label>
+      <div id="j-steps"></div>
+      <p><button type="button" id="j-add">Add a step</button> <small class="muted">Every step is checked before the next one starts, and is practised by itself if it keeps failing.</small></p>
       <label class="field">AI that does the job <select id="j-model"></select></label>
       <label class="field">AI that practises and writes skills <select id="j-teacher"></select><small class="muted">A stronger model here and a cheaper one above can save cost.</small></label>
       <label class="field">Spending limit, for everything (US$) <input id="j-cost" type="number" min="1" max="1000" step="any" value="15"></label>
@@ -145,6 +145,7 @@
       <p id="jr-about" class="muted"></p>
       <p id="jr-status" class="verdict" role="status"></p>
       <p id="jr-note"></p>
+      <ol id="jr-steps"></ol>
       <div class="row" id="jr-actions"></div>
       <div id="jr-live" class="live"></div>
       <h3>What happened</h3>

@@ -8,8 +8,10 @@ needs: [stylus, "saved poses overview and above_<button>", teach profile]
 version: 3
 status: approved
 tested:
-  simulator: without AI, all 8 buttons (results not recorded here)
-  with an AI: version 2 only
+  simulator: without AI, 48 of 48 presses on new layouts, 6 for each of the 8 buttons (up to 20 mm and 20 degrees, light 50 to
+    150 %, motors 15 % and friction 30 % off, stylus 0.3 mm off centre). On 16 such layouts of the four hardest buttons
+    version 2 pressed 10
+  with an AI: not yet. Version 2 pressed in 18 of 18 (rst and sw1)
   real arm: not yet
 ---
 

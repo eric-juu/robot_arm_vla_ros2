@@ -43,7 +43,9 @@ TASKS = {"two-buttons": {"name": "Press two buttons in order", "scene": "sophia"
          "stack": {"name": "Stack two blocks", "scene": "tabletop", "target": tr.STACK,
                    "vary": {"position_mm": 20, "angle_deg": 45}},
          "tower": {"name": "Build a tower of three blocks", "scene": "tower", "target": tr.TOWER,
-                   "vary": {"position_mm": 15, "angle_deg": 45}}}
+                   "vary": {"position_mm": 15, "angle_deg": 45}},
+         "row": {"name": "Take the tower apart into a row", "scene": "tower", "target": tr.ROW,
+                 "vary": {"position_mm": 15, "angle_deg": 45}}}
 LIMITS = {"tries": (3, 1, 20), "practice_seed": (1, 0, 99), "learn_usd": (3.0, 0.1, 100), "learn_minutes": (30, 1, 240),
           "checks": (20, 0, 100)}
 LEAST_USD = 0.5                 # practice with less than this isn't worth starting

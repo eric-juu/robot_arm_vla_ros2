@@ -7,6 +7,10 @@ Jobs: from an instruction to a finished task, without a person, in the simulator
                 -> it had a skill that passed: practise again with what went wrong, once
                 -> the board or the setup looks broken, or nothing helps: ask a person
 
+A job may have several steps, each one of learning.TASKS. Every step goes through all of the above, with its own tries, its
+own witness and its own practice. The next one only starts when the witness has confirmed the one before, and it starts from
+where that left the blocks. The steps share the skills and the spending limit.
+
 One AI may do the work and another one practise (`model` and `teacher`): a skill that a strong model worked out can be used
 by a cheap one.
 
@@ -44,7 +48,8 @@ VERSION = 1
 AWAY = "blue_away"
 # task (of learning.TASKS) -> what an experiment can break in it, to see whether the coordinator notices
 TASKS = {"two-buttons": sophia.FAULTS, "stack": {AWAY: "the blue block lies out of reach"},
-         "tower": {AWAY: "the blue block lies out of reach"}}
+         "tower": {AWAY: "the blue block lies out of reach"}, "row": {}}
+MAX_STEPS = 10
 ACCEPT = 0.9
 REPAIRED = 2                    # so many accepted skills failing in one job: then it is probably the bench, not the skill
 # name: (default, lowest, highest)
@@ -67,6 +72,15 @@ AN EARLIER SKILL
 You can read the skill {name} with read_skill. {result} Find out why, and save a better one, under the same name or another."""
 
 
+OTHERS = """
+
+OTHER SKILLS
+You can also read these skills, which were written for other tasks: {names}. Parts of them may help."""
+STEP = """
+
+This is step {number} of {count} of a longer job. Do only this step. {before}{after}"""
+
+
 def needed(checks: int) -> int:
     return math.ceil(ACCEPT * checks)
 
@@ -75,8 +89,13 @@ def check(spec: dict) -> dict:
     """A clean copy of a job, or ExperimentError."""
     if not isinstance(spec, dict) or spec.get("version", VERSION) != VERSION:
         raise tr.ExperimentError("a job is a JSON object of version 1")
-    if spec.get("task") not in TASKS:
+    steps = spec.get("steps") or [{k: spec.get(k) for k in ("task", "prompt", "vary")}]
+    if not isinstance(steps, list) or len(steps) > MAX_STEPS or not all(isinstance(s, dict) for s in steps):
+        raise tr.ExperimentError(f"a job has 1 to {MAX_STEPS} steps")
+    if any(not isinstance(s.get("task"), str) or s["task"] not in TASKS for s in steps):
         raise tr.ExperimentError(f"task must be one of {', '.join(TASKS)}")
+    if len({ln.TASKS[s["task"]]["scene"] for s in steps}) > 1:
+        raise tr.ExperimentError("the steps of a job have to use the same things on the table")
     clean = {}
     for name, (default, low, high) in LIMITS.items():
         value = spec.get(name)
@@ -85,13 +104,18 @@ def check(spec: dict) -> dict:
             raise tr.ExperimentError(f"{name} must be a number from {low:g} to {high:g}")
         clean[name] = int(value) if whole else float(value)
     fault = spec.get("fault") or ""
-    if fault and fault not in TASKS[spec["task"]]:
-        raise tr.ExperimentError(f"a fault of this task is one of {', '.join(TASKS[spec['task']])}")
-    task = ln.TASKS[spec["task"]]
-    tries = tr.check({"seed": 301, "max_trial_usd": 1.0, "max_cost_usd": 15.0, "vary": task["vary"],
-                      **{k: spec[k] for k in ("seed", "max_trial_usd", "max_cost_usd", "vary", "prompt") if spec.get(k) is not None},
-                      "version": tr.VERSION, "name": task["name"], "scene": task["scene"], "target": task["target"],
-                      "models": [spec.get("model")], "trials": clean["attempts"] * (clean["rounds"] + 1)})
+    if fault and fault not in TASKS[steps[0]["task"]]:
+        raise tr.ExperimentError(f"a fault of this task is one of {', '.join(TASKS[steps[0]['task']]) or 'none'}")
+
+    def step_of(step: dict) -> dict:
+        task = ln.TASKS[step["task"]]
+        return tr.check({"seed": 301, "max_trial_usd": 1.0, "max_cost_usd": 15.0, "vary": task["vary"],
+                         **{k: spec[k] for k in ("seed", "max_trial_usd", "max_cost_usd") if spec.get(k) is not None},
+                         **{k: step[k] for k in ("vary", "prompt") if step.get(k) is not None},
+                         "version": tr.VERSION, "name": task["name"], "scene": task["scene"], "target": task["target"],
+                         "models": [spec.get("model")], "trials": clean["attempts"] * (clean["rounds"] + 1)})
+    checked = [step_of(step) for step in steps]
+    tries = checked[0]
     if spec["model"] in tr.BASELINES:
         raise tr.ExperimentError("saved poses and perfect sight can't learn; choose an AI model")
     teacher = spec.get("teacher") or spec["model"]
@@ -101,13 +125,31 @@ def check(spec: dict) -> dict:
         raise tr.ExperimentError("seeds up to 99 are for practice; take a higher one for the job")
     if tries["max_cost_usd"] < tries["max_trial_usd"]:
         raise tr.ExperimentError("the spending limit is less than one attempt may cost")
-    keep = ("name", "scene", "target", "vary", "seed", "prompt", "max_trial_usd", "max_cost_usd")
-    return {"version": VERSION, "task": spec["task"], "model": spec["model"], "teacher": teacher, **{k: tries[k] for k in keep}, **clean,
+    steps = [{"task": step["task"], **{k: c[k] for k in ("name", "scene", "target", "vary", "prompt")}} for step, c in zip(steps, checked)]
+    name = steps[0]["name"] + "".join(f", then {s['name'][0].lower()}{s['name'][1:]}" for s in steps[1:])
+    return {"version": VERSION, **steps[0], "name": name[:160], "steps": steps, "model": spec["model"], "teacher": teacher,
+            **{k: tries[k] for k in ("seed", "max_trial_usd", "max_cost_usd")}, **clean,
             "fault": fault, "start_empty": bool(spec.get("start_empty"))}
 
 
+def step_spec(spec: dict, index: int) -> dict:
+    """The job as if it had only this step."""
+    steps = spec.get("steps") or [{k: spec[k] for k in ("task", "name", "scene", "target", "vary", "prompt")}]     # from before there were steps
+    return {**spec, **steps[index], "steps": steps, "fault": spec["fault"] if index == 0 or spec["fault"] in sophia.FAULTS else ""}
+
+
+def place_in_job(spec: dict, index: int) -> str:
+    """What an AI is told about the other steps, or ""."""
+    steps = spec["steps"]
+    if len(steps) == 1:
+        return ""
+    before, after = ([s["name"] for s in part] for part in (steps[:index], steps[index + 1:]))
+    return STEP.format(number=index + 1, count=len(steps), before=f"Already done: {'; '.join(before)}. " if before else "",
+                       after=f"Somebody else does the rest later: {'; '.join(after)}." if after else "")
+
+
 def attempts_of(spec: dict) -> dict:
-    """The experiment that holds a job's attempts."""
+    """The experiment that holds the attempts at one step (see step_spec) of a job."""
     return tr.check({**{k: spec[k] for k in ("scene", "target", "vary", "seed", "prompt", "max_trial_usd", "max_cost_usd")},
                      "version": tr.VERSION, "name": f"{spec['name'][:50]}: attempts", "models": [spec["model"]],
                      "trials": spec["attempts"] * (spec["rounds"] + 1)})
@@ -175,14 +217,21 @@ class Console:
                 "setup": "" if confirmed else setup_after(before, lately)}
 
 
+def learned_for(library: SkillLibrary, name: str) -> str | None:
+    """The task that a learned skill was written for. None: there is no such skill, or it doesn't say."""
+    if name not in {s["name"] for s in library.list()}:
+        return None
+    return (parse(library.read(name))[0].get("learned") or {}).get("task")
+
+
 class Camera:
-    """The witness of the stacked blocks: the wrist camera, from two places above them. A failed try leaves the blocks
+    """The witness of the blocks: the wrist camera, from several places above them. A failed try leaves the blocks
     where they are; the next one starts from there."""
 
-    def __init__(self, worker, wanted):
+    def __init__(self, worker, wanted, row: bool = False):
         self.worker = worker
-        self.look = blocks.StackCheck(Primitives(worker.client, allow_motion=True, max_steps=1_000_000),
-                                      tuple(name.split("_")[0] for name in wanted))
+        prims, order = Primitives(worker.client, allow_motion=True, max_steps=1_000_000), tuple(name.split("_")[0] for name in wanted)
+        self.look = blocks.RowCheck(prims, order, tr.not_in_a_row) if row else blocks.StackCheck(prims, order)
 
     def before(self) -> str:
         return self.look.missing()
@@ -204,25 +253,35 @@ class Job:
 
     def __init__(self, lab, key: str):
         self.lab, self.store, self.key = lab, lab.store, key
-        self.spec = self.store.job(key)["spec"]
-        self.model, target = self.spec["model"], self.spec["target"]
+        self._enter()
+        self.model = self.spec["model"]
         self.teacher = self.spec.get("teacher") or self.model           # jobs from before there were two
-        self.wanted = tr.STACKS.get(target) or tr.buttons(target)
+
+    def _enter(self):
+        """Take up the step that the job is at. The tries and rounds of the steps before are in about()["past"]."""
+        about = self.store.job(self.key)
+        self.step = len(about.get("past", []))
+        self.spec = step_spec(about["spec"], self.step)
+        self.wanted = tr.BLOCKS.get(self.spec["target"]) or tr.buttons(self.spec["target"])
 
     def about(self) -> dict:
         return self.store.job(self.key)
 
     def say(self, kind: str, text: str, **more):
         """A line in the job's log."""
-        self.store.update_job(self.key, log=[*self.about()["log"], {"at": time.strftime("%H:%M"), "kind": kind, "text": text, **more}])
+        self.store.update_job(self.key, log=[*self.about()["log"], self._line(kind, text, **more)])
+
+    def _line(self, kind: str, text: str, **more) -> dict:
+        return {"at": time.strftime("%H:%M"), "kind": kind, "text": text, "step": self.step, **more}
 
     def left(self) -> float:
         """What may still be spent. A session that never told its cost counts with its limit."""
         about = self.about()
+        steps = [*about.get("past", []), about]
         spent = sum(self.spec["max_trial_usd"] if r.get("cost_usd") is None and r.get("wall_s", 0) > 5 else r.get("cost_usd") or 0
-                    for r in self.store.rows(about["attempts"]))
+                    for step in steps for r in self.store.rows(step["attempts"]))
         spent += sum(r.get("budget") or 0 if r.get("cost_usd") is None else r["cost_usd"]
-                     for turn in about["rounds"] for r in self.store.rows(turn["practice"]))
+                     for step in steps for turn in step["rounds"] for r in self.store.rows(turn["practice"]))
         return self.spec["max_cost_usd"] - spent
 
     def run(self) -> dict:
@@ -251,7 +310,7 @@ class Job:
         if now is None or now["accepted"]:
             tried = [r for r in self.store.rows(self.about()["attempts"]) if not r.get("error") and r["round"] == len(rounds) and not r["setup"]]
             if any(r["done"] for r in tried):
-                return DONE, f"The task is done: the AI says so, and {tried[-1]['saw']}."
+                return self._finished(tried[-1])
             if len(tried) < self.spec["attempts"]:
                 return self._attempt(len(rounds))
             if now and (len(rounds) >= self.spec["rounds"] or sum(bool(r["accepted"]) for r in rounds) >= REPAIRED):
@@ -270,6 +329,16 @@ class Job:
         self.store.add_round(self.key)
         return None
 
+    def _finished(self, row: dict) -> tuple[str, str] | None:
+        """This step is done: go on with the next one, or end the job."""
+        steps, why = self.spec["steps"], f"the AI says so, and {row['saw']}."
+        if self.step + 1 == len(steps):
+            return DONE, f"The task is done: {why}" if len(steps) == 1 else f"All {len(steps)} steps are done. The last one: {why}"
+        self.store.next_step(self.key, step_spec(self.spec, self.step + 1), row.get("lying"), self._line(
+            "step", f"Step {self.step + 1} of {len(steps)} is done: {why} Next: {steps[self.step + 1]['name']}."))
+        self._enter()
+        return None
+
     # ---- doing the task ----
 
     def _attempt(self, number: int) -> tuple[str, str] | None:
@@ -280,8 +349,8 @@ class Job:
         trial = sum(not r.get("error") for r in self.store.rows(run))
         change = {**tr.sample(spec, 0), "faults": [spec["fault"]] if spec["fault"] and spec["fault"] != AWAY else []}
         left = [r["lying"] for r in self.store.rows(run)[self.about()["put_right"]:] if r.get("lying")]
-        if left:
-            change["lying"] = left[-1]
+        if left or self.about().get("begin"):   # where the last try left them, or else the step before
+            change["lying"] = left[-1] if left else self.about()["begin"]
         elif spec["fault"] == AWAY:
             change["second"] = [0.0, 0.25, 0.0]
         try:
@@ -289,14 +358,16 @@ class Job:
             worker = self.lab.workers[0]
             worker.now = {"run": run, "task": "looking at the bench first", "model": self.model, "trial": trial}
             worker.sim.reset(worker.sim.start_pose, change=change)
-            witness = (Camera if spec["target"] in tr.STACKS else Console)(worker, self.wanted)
+            witness = Camera(worker, self.wanted, spec["target"] == tr.ROW) if spec["target"] in tr.BLOCKS else Console(worker, self.wanted)
             problem = witness.before()
             if self.lab._cancel.is_set():
                 return None
             if problem:                                 # before anything is spent
                 self.store.update_job(self.key, repairable=True)
                 return PERSON, f"Not started: {problem}."
-            row = self.lab._trial(worker, run, self.store.run(run)["experiment"], self.model, trial, change)
+            experiment = self.store.run(run)["experiment"]
+            experiment["prompt"] += place_in_job(spec, self.step)
+            row = self.lab._trial(worker, run, experiment, self.model, trial, change)
             row.update(round=number, done=False, setup="", saw="")
             if row.get("error"):
                 self.store.add_row(run, row)
@@ -311,7 +382,7 @@ class Job:
             row["setup"] = "the AI says it is done, but the camera can't tell. Please look: if it is done, nothing more is needed"
         self.store.add_row(run, row)
         self.say("attempt", f"{'Worked' if row['done'] else 'Not clear' if unsure and row['claimed'] else 'Failed'}: {told(row)}, and {row['saw']}.",
-                 trial=trial, truth=row["outcome"], cost_usd=row["cost_usd"])
+                 trial=trial, truth=row["outcome"], cost_usd=row["cost_usd"], run=run)
         if not row["setup"]:
             return None
         self.store.update_job(self.key, repairable=True)
@@ -366,9 +437,14 @@ class Job:
                 extra += AGAIN.format(name=last["program"], result=f"Its program did the task on {'' if last['accepted'] else 'only '}"
                                       f"{len(last['rows']) - len(missed)} of {len(last['rows'])} new layouts.{others}"
                                       f"{' But the AIs that failed on the bench had it.' if last['accepted'] else ''}")
-        elif SkillLibrary(known).list():
-            extra += AGAIN.format(name=" and ".join(s["name"] for s in SkillLibrary(known).list()),
-                                  result="The AIs that failed had it.")
+        library = SkillLibrary(known)
+        mine, others = [], []
+        for name in (s["name"] for s in library.list()):
+            (mine if learned_for(library, name) in (None, spec["task"]) else others).append(name)
+        if mine and not index:
+            extra += AGAIN.format(name=" and ".join(mine), result="The AIs that failed had it.")
+        if others:
+            extra += OTHERS.format(names=", ".join(others))
         rows = []
 
         def work(worker):
@@ -383,7 +459,7 @@ class Job:
         if row.get("error"):
             return PAUSED, f"practice broke off: {row['error']}"
         self.say("practice", f"Practised on {len(row['layouts'])} layouts for {row['wall_s'] / 60:.0f} minutes and {row['outcome']}.",
-                 round=index, cost_usd=row["cost_usd"])
+                 round=index, cost_usd=row["cost_usd"], run=run)
         return None
 
     def _test(self, index: int, folder: str, name: str) -> None:
@@ -416,8 +492,11 @@ class Job:
         """The skill joins this job's skills and the library of learned skills."""
         library = SkillLibrary(os.path.dirname(folder))
         meta, body = parse(library.read(name, pending=True))
+        code, known = library.read_code(name, pending=True), SkillLibrary(self.store.learned_dir)
+        mine = SkillLibrary(os.path.join(self.store.run_dir(self.about()["attempts"]), "skills"))
+        if any(learned_for(have, name) not in (None, self.spec["task"]) for have in (known, mine)):
+            name = f"{name}-{self.spec['task']}"            # the name of another task's skill, which is still needed
         meta = {**meta, "name": name, "status": "accepted by rule, for the simulator only",
-                "tested": {"simulator": tested, "real arm": "not yet"}, "learned": {"job": self.key, "by": self.teacher}}
-        code = library.read_code(name, pending=True)
+                "tested": {"simulator": tested, "real arm": "not yet"}, "learned": {"job": self.key, "by": self.teacher, "task": self.spec["task"]}}
         self.store.learn(name, meta, body, code)
-        self.store.write_skill(os.path.join(self.store.run_dir(self.about()["attempts"]), "skills"), name, meta, body, code)
+        self.store.write_skill(mine.root, name, meta, body, code)

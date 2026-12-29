@@ -44,6 +44,7 @@ TURNS = (0.0, 1.0, -1.0)                # if the camera can't tell, the gripper 
 GLIDE = 0.03                            # the longest way in or out in one move while a tower may stand there, m
 LOOK_FROM = ((0.28, 0.0, 0.15), (0.235, 0.0, 0.15), (0.24, 0.09, 0.15), (0.24, -0.09, 0.15))    # grip points to find the
 #                                         blocks of a tower from: the fingertips, 20 mm lower, must stay clear of its top
+LOOK_WIDER = ((0.24, 0.16, 0.15), (0.24, -0.16, 0.15), (0.20, 0.0, 0.15))         # and for blocks that lie further to the sides
 RUN = 6                                 # samples in a row that make a colour count, 0.5 mm of height each
 LEVEL_FIT = 5.0                         # pixels, as FIT, to tell heights apart: a level too high or too low is off by 5 to 12
 AGREE = 0.004                           # how far apart the two views may place the same block, m
@@ -416,9 +417,9 @@ class StackCheck(BlockPractice):
         level = min(levels, key=lambda n: levels[n].get("off", math.inf))
         return {**levels[level], "level": level}
 
-    def _find_all(self) -> dict[str, dict]:
+    def _find_all(self, places=LOOK_FROM, found: dict[str, dict] | None = None) -> dict[str, dict]:
         """Every block at the level that fits it best, from above the middle and, until all are found, from the sides."""
-        found: dict[str, dict] = {}
+        found = {} if found is None else found
 
         def look_from(place):
             self._glide(place)
@@ -429,7 +430,7 @@ class StackCheck(BlockPractice):
                     found[color] = look
 
         self._rise()                            # never through a tower: not even "overview" is safely above one
-        for place in LOOK_FROM:
+        for place in places:
             look_from(place)
             if len(found) == len(self.order) and all(map(on_table, found.values())):
                 return found
@@ -485,11 +486,38 @@ class StackCheck(BlockPractice):
     def missing(self) -> str:
         """What keeps an AI from starting: a block that isn't there or that the arm can't reach. "" if all is well. Blocks
         that already stand on each other are fine, and may hide the ones below."""
-        found = {color: look for color, look in self._find_all().items() if on_table(look)}
-        hidden = max((look["level"] for look in found.values()), default=0)
-        lost = [color for color in self.order if color not in found]
+        seen = self._find_all()
+        for places in ((), LOOK_WIDER):
+            seen = self._find_all(places, seen) if places else seen
+            found = {color: look for color, look in seen.items() if on_table(look)}
+            hidden = max((look["level"] for look in found.values()), default=0)
+            lost = [color for color in self.order if color not in found]
+            if len(lost) <= hidden:
+                break
         far = [color for color, look in found.items() if
                reach(self._joints, (look["x"], look["y"], AT), self._turn(look["x"], look["y"], look["yaw"])) is None]
         if far or len(lost) > hidden:
             return f"the camera doesn't find the {' and the '.join(far + lost)} block on the table within reach"
         return ""
+
+
+class RowCheck(StackCheck):
+    """The same for blocks that should lie on the table, apart from each other. `wrong(places)` says what keeps blocks at
+    these (x, y), in the order given, from being right, or ""."""
+
+    def __init__(self, prims, order: tuple, wrong):
+        super().__init__(prims, order)
+        self.wrong = wrong
+
+    def look_at_stack(self) -> dict:
+        found = self._find_all((*LOOK_FROM, *LOOK_WIDER))
+        high = [color for color in self.order if on_table(found.get(color, {"seen": False})) and found[color]["level"]]
+        if high:
+            return {"result": FAILED, "why": f"the {' and the '.join(high)} block still stands on another one"}
+        lost = [color for color in self.order if not on_table(found.get(color, {"seen": False}))]
+        if lost:
+            holds = self._fingers is not None and EMPTY < self._fingers < OPEN
+            return {"result": FAILED if holds else UNKNOWN, "why": "the gripper still holds something" if holds else
+                    f"the camera doesn't see the {' and the '.join(lost)} block clearly"}
+        why = self.wrong([(found[color]["x"], found[color]["y"]) for color in self.order])
+        return {"result": FAILED, "why": why} if why else {"result": WORKED, "why": "all the blocks lie on the table, in a straight row with gaps"}

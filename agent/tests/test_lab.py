@@ -494,6 +494,71 @@ def test_building_a_tower():
     assert tr.room(spec, usual)["max_steps"] == 120 and tr.room({"target": tr.STACK}, usual) == tr.room({"target": "rst+sw1"}, usual) == usual
 
 
+def test_taking_a_tower_apart():
+    spec = tr.check({**RST, "scene": "tower", "target": tr.ROW, "trials": 3, "seed": 1, "vary": {"position_mm": 15, "angle_deg": 45}})
+    lying = tr.sample(spec, 0)["lying"]
+    assert "Take it apart" in tr.check({**spec, "models": [GOOD]})["prompt"] and list(lying) == ["green_block", "blue_block", "red_block"]
+    assert lying["red_block"][:2] == lying["green_block"][:2] != tr.sample(spec, 1)["lying"]["green_block"][:2]
+    assert [r["outcome"] for r in tr.run_practice(spec, "exact")] == ["ok"] * 3 and tr.room(spec, {"max_steps": 60, "program_timeout": 1})["max_steps"] == 120
+    row = [(0.25, y) for y in (-0.08, 0.0, 0.08)]
+    assert tr.not_in_a_row(row) == tr.not_in_a_row(row[::-1]) == "" and "middle" in tr.not_in_a_row([row[1], row[0], row[2]]) + tr.not_in_a_row([(0.25, 0.06), (0.25, 0.0), (0.25, 0.09)])
+    assert "close" in tr.not_in_a_row([(0.25, -0.03), *row[1:]]) and "far" in tr.not_in_a_row([(0.25, -0.14), *row[1:]])
+    assert "straight" in tr.not_in_a_row([row[0], (0.28, 0.0), row[2]])
+
+
+def test_a_job_with_two_steps(lab, monkeypatch):
+    """A stand-in moves the blocks as if by hand; the camera, the carrying over and the practice are the real ones, except
+    that practice and the skill's test are only acted. The second step is learned, and the first one's skill stays."""
+    server, ask, wait, _ = lab
+    seen = []
+
+    def trial(self, worker, run, spec, model, number, change):
+        row = spec["target"] == tr.ROW
+        with worker.sim._lock:
+            at = {name: worker.sim.world.data.body(name).xpos.copy() for name in tr.BLOCKS[tr.ROW]}
+        skills = [s["name"] for s in co.SkillLibrary(os.path.join(self.store.run_dir(run), "skills")).list()]
+        seen.append((spec["target"], spec["prompt"], float(at["red_block"][2]), skills))
+        if not row:
+            worker.sim.reset(worker.sim.start_pose, change={"lying": tr.standing(tr.BLOCKS[tr.ROW], 0.24, 0.02, 0.3)})
+        elif "stack-it-row" in skills:
+            worker.sim.reset(worker.sim.start_pose, change={"lying": {n: [0.25, 0.08 * i - 0.08, 0.0151, 1, 0, 0, 0] for i, n in enumerate(tr.BLOCKS[tr.ROW])}})
+        worker.client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=worker.client.state_seq)
+        with worker.sim._lock:
+            verdict = tr.judge(worker.sim.world, spec)
+        return {"model": model, "trial": number, "change": change, **verdict, "claimed": True, "said": "done", "reason": "done", "wall_s": 1.0, "cost_usd": 0.1}
+
+    def practise(lab_, spec, run, worker, model, budget, extra="", known=None):
+        folder = os.path.join(lab_.store.trial_dir(run, model, 0), "skills", "pending")
+        os.makedirs(folder)
+        lab_.store.write_skill(folder, "stack-it", {"name": "stack-it", "description": "x"}, "Run it.", "def run(k1): pass")
+        seen.append((spec["target"], extra, budget, None))
+        return {"model": model, "trial": 0, "ok": True, "outcome": "wrote stack-it", "said": "", "wall_s": 60.0, "cost_usd": 0.2, "skills": ["stack-it"], "layouts": []}
+
+    monkeypatch.setattr(type(server.lab), "_trial", trial)
+    monkeypatch.setattr(co.ln, "practise", practise)
+    monkeypatch.setattr(co.ln, "program_try", lambda lab_, spec, run, worker, model, code, number: {"trial": number, "ok": True, "outcome": "ok", "said": "done", "returned": "", "error": None})
+    meta = {"name": "stack-it", "description": "builds the tower", "learned": {"job": "an earlier one", "by": GOOD, "task": "tower"}}
+    server.store.learn("stack-it", meta, "Run it.", "def run(k1): return 1")
+    steps = [{"task": "tower"}, {"task": "row", "prompt": "Lay them in a row"}]
+    key = ask("api/do/run-job", {"job": {**{k: v for k, v in JOB.items() if k not in ("task", "vary")}, "steps": steps, "model": GOOD}})["id"]
+    assert not wait(idle, 120)["lab"].get("error")
+    job = ask(f"api/job/{key}")
+    assert job["status"] == "done" and "All 2 steps" in job["note"], job["log"]
+    assert [(e["step"], e["kind"]) for e in job["log"]] == [(0, "attempt"), (0, "step"), (1, "attempt"), (1, "decide"), (1, "practice"), (1, "test"), (1, "attempt"), (1, "done")]
+    assert [(t["step"], t["ok"], t["done"]) for t in job["tries"]] == [(0, True, True), (1, False, False), (1, True, True)] and job["cost_usd"] == pytest.approx(0.5)
+    first, second, practice, third = seen
+    assert "step 1 of 2" in first[1] and "row" in first[1].split("later")[1] and second[1].startswith("Lay them in a row") and "Already done: Build a tower" in second[1]
+    assert first[2] < 0.03 and second[2] > 0.06 and third[2] > 0.06                                    # the tower is where step 1 left it
+    assert "for other tasks: stack-it" in practice[1] and "still stands on another one" in practice[1] and "The AIs that failed had it" not in practice[1]
+    assert sorted(third[3]) == ["stack-it", "stack-it-row"] and "return 1" in co.SkillLibrary(server.store.learned_dir).read_code("stack-it")
+    runs = {e["run"] for e in job["log"] if e.get("run")}
+    assert len(runs) == 3 and ask("api/library")["jobs"][0]["name"] == "Build a tower of three blocks, then take the tower apart into a row"
+    ask("api/do/delete-job", {"id": key})
+    assert all(ask(f"api/runs/{run}")[0] == 400 for run in runs)
+    for name in ("stack-it", "stack-it-row"):
+        ask("api/do/forget-skill", {"name": name})
+
+
 def test_a_tower_job_notices_a_missing_block(lab):
     server, ask, wait, _ = lab
     key = ask("api/do/run-job", {"job": {**JOB, "task": "tower", "model": GOOD, "fault": "blue_away"}})["id"]
@@ -507,6 +572,15 @@ def test_job_specs_are_checked():
     spec = co.check({"task": "two-buttons", "model": GOOD})
     assert (spec["target"], spec["attempts"], spec["checks"], co.needed(20)) == ("rst+sw1", 2, 20, 18) and co.check(spec) == spec
     assert spec["teacher"] == GOOD and co.check({**spec, "teacher": LIAR})["teacher"] == LIAR
+    two = co.check({**{k: v for k, v in spec.items() if k != "steps"}, "steps": [{"task": "tower"}, {"task": "row", "prompt": "Lay them down"}], "fault": "blue_away"})
+    assert co.check(two) == two and [s["target"] for s in two["steps"]] == [tr.TOWER, tr.ROW] and two["target"] == tr.TOWER
+    assert co.step_spec(two, 1)["prompt"] == "Lay them down" and (co.step_spec(two, 0)["fault"], co.step_spec(two, 1)["fault"]) == ("blue_away", "")
+    old = {k: v for k, v in spec.items() if k != "steps"}                                             # saved before there were steps
+    assert co.check(old) == spec == co.step_spec(old, 0) and co.place_in_job(spec, 0) == ""
+    for steps in ([{"task": "tower"}, {"task": "two-buttons"}], [{"task": "tea"}], [{}], "tower", [1], [{"task": "row"}] * 11):
+        with pytest.raises(tr.ExperimentError):
+            co.check({**spec, "steps": steps})
+    spec = old
     for wrong in ({"teacher": "taught"}, {"teacher": "me"}, {"teacher": 1}, {"task": "tea"}, {"fault": "blue_away"}, {"model": "exact"}, {"model": None}, {"seed": 7}, {"attempts": 0}, {"fault": "haunted"}, {"max_cost_usd": 0.5},
                   {"rounds": True}):
         with pytest.raises(tr.ExperimentError):

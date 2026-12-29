@@ -14,7 +14,8 @@ models        taught  the arm repeats poses taught with the board (or block) in 
               others  an AI, named as for `k1-agent eval`: it gets `prompt` and drives the arm itself, in real time
 vary          how far each thing may be from the ideal, in both directions, evenly spread: see VARY
 target        the button or block; "rst+sw1" is several buttons, each once and in that order;
-              "red_on_blue" is a stack of two blocks; "red_on_blue_on_green" (scene "tower") one of three
+              "red_on_blue" is a stack of two blocks; "red_on_blue_on_green" (scene "tower") one of three;
+              "blocks_in_a_row" (scene "tower") starts with that tower standing, and ends with a row on the table
 max_trial_usd ends an AI trial that has cost this much (Claude Code only); no trial starts that could pass max_cost_usd
 max_cost_usd  no new AI trial starts once the run has cost this much
 at_once       AI trials that run side by side, each in its own simulator
@@ -51,9 +52,15 @@ PICK = {"above": 0.075, "at": 0.017}    # heights of that point over the table, 
 STACK = "red_on_blue"           # a target of "tabletop": two blocks, and both lie somewhere else in every trial
 TOWER = "red_on_blue_on_green"  # the target of "tower": three blocks, which all lie somewhere else in every trial
 STACKS = {STACK: ("blue_block", "red_block"), TOWER: ("green_block", "blue_block", "red_block")}        # from the bottom up
+ROW = "blocks_in_a_row"         # a target of "tower" too: the tower stands there at first, and has to be taken apart
+BLOCKS = {**STACKS, ROW: STACKS[TOWER]}         # every target with several blocks -> its blocks
 SCENES = {"sophia": list(sophia.BUTTONS), "tabletop": ["red_block"], "tower": [TOWER]}
 BLOCK = 0.030                   # a block's edges, m
 ON_TOP = {"xy": 0.015, "z": 0.005}      # how far a block's centre may be from its place on the one below, sideways and in height
+ROW_START = (0.25, 0.0)         # where that tower stands, m, before the layout moves it
+LAYER = 0.0302                  # how much higher every next block of a standing tower lies, m
+IN_ROW = {"near": 0.045, "far": 0.120, "off": 0.015, "z": 0.005}       # the row: how far neighbours are apart, centre to centre; how far the
+#                                 middle one may be off the line between the others; and any block off its height on the table
 LIFTED = 0.035                  # a block's centre this high is off the table
 PROMPTS = {"sophia": "Press the button {target} on the dev board once, using the stylus in the gripper. "
                      "Don't press any other button.",
@@ -64,6 +71,10 @@ PROMPTS = {"sophia": "Press the button {target} on the dev board once, using the
                     "block stays there.",
            "tower": "Build a tower of the three blocks: the green block at the bottom, the blue block on top of it, and the red "
                     "block on top of the blue one. Let go of it and move the gripper away, so that the tower stays there.",
+           "row": "A tower of three blocks stands on the table: green at the bottom, blue on top of it, red on top of the blue "
+                  "one. Take it apart and lay the blocks on the table in a straight row, with the blue block in the middle. "
+                  "Neighbours should be about 8 cm apart, from centre to centre. The row may point in any direction. Let go of "
+                  "the last block and move the gripper up and away.",
            "tabletop": "Pick up the red block and hold it above the table."}
 
 
@@ -80,12 +91,14 @@ def is_target(scene: str, target) -> bool:
     if scene == "sophia" and isinstance(target, str) and "+" in target:
         names = buttons(target)
         return len(set(names)) == len(names) and set(names) <= set(SCENES[scene])
-    return target in SCENES[scene] or scene == "tabletop" and target == STACK
+    return target in SCENES[scene] or (scene, target) in (("tabletop", STACK), ("tower", ROW))
 
 
 def standard_prompt(scene: str, target: str) -> str:
     if target == STACK:
         return PROMPTS["stack"]
+    if target == ROW:
+        return PROMPTS["row"]
     several = "+" in target
     return PROMPTS["sequence" if several else scene].format(target=", then ".join(buttons(target)) if several else target)
 
@@ -195,13 +208,37 @@ def sample(spec: dict, trial: int) -> dict:
     u = [2 * draw() - 1 for _ in range(8)]      # always all eight, so that changing one setting leaves the others
     v = {k: spec["vary"].get(k, 0.0) for k in VARY}
     second = {}
-    for key in ("second", "third")[:len(STACKS.get(spec.get("target"), (None,))) - 1]:
+    for key in ("second", "third")[:len(BLOCKS.get(spec.get("target"), (None,))) - 1]:
         w = [2 * draw() - 1 for _ in range(3)]
         second[key] = [w[0] * v["position_mm"] / 1000, w[1] * v["position_mm"] / 1000, math.radians(w[2] * v["angle_deg"])]
+    if spec.get("target") == ROW:
+        x, y = ROW_START
+        second = {"lying": standing(BLOCKS[ROW], x + u[0] * v["position_mm"] / 1000, y + u[1] * v["position_mm"] / 1000,
+                                    math.radians(u[2] * v["angle_deg"]))}
     return {**second, "x": u[0] * v["position_mm"] / 1000, "y": u[1] * v["position_mm"] / 1000,
             "yaw": math.radians(u[2] * v["angle_deg"]), "light": 1 + u[3] * v["light"],
             "motors": 1 + u[4] * v["motors"], "friction": 1 + u[5] * v["friction"],
             "stylus": [u[6] * v["stylus_mm"] / 1000, u[7] * v["stylus_mm"] / 1000]}
+
+
+def standing(names, x: float, y: float, yaw: float) -> dict:
+    """A straight tower of these blocks, from the bottom up, for World.change: {"lying": ...}."""
+    return {name: [x, y, BLOCK / 2 + 0.0001 + LAYER * level, math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)] for level, name in enumerate(names)}
+
+
+def not_in_a_row(places) -> str:
+    """What keeps three blocks at (x, y), in order, from being a straight row, or ""."""
+    (ax, ay), (bx, by), (cx, cy) = places
+    gaps = math.dist((ax, ay), (bx, by)), math.dist((bx, by), (cx, cy))
+    length = math.dist((ax, ay), (cx, cy))
+    if length <= max(gaps):
+        return "the blue block isn't in the middle"
+    if min(gaps) < IN_ROW["near"]:
+        return "two blocks are too close together"
+    if max(gaps) > IN_ROW["far"]:
+        return "two neighbours are too far apart"
+    off = abs((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / length
+    return "" if off <= IN_ROW["off"] else "the blocks aren't in a straight line"
 
 
 # ---- the arm's moves ----
@@ -249,7 +286,19 @@ def make_script(world: World, spec: dict, who: str) -> Script:
             x, y, _ = place["xyz"]
             turn = (place.get("yaw", 0.0) - math.atan2(y, x) + math.pi / 4) % (math.pi / 2) - math.pi / 4
             return [aim(world.model, [x, y, h], GRIP_POINT, roll=-turn) for h in heights]
-        if spec["target"] in STACKS:
+        if spec["target"] == ROW:
+            (x, y), yaw = ROW_START, 0.0
+            if who == "exact":
+                bottom = world.data.body(BLOCKS[ROW][0])
+                x, y, yaw = *bottom.xpos[:2], 2 * math.atan2(bottom.xquat[3], bottom.xquat[0])
+            tower, moves = {"xyz": [x, y, 0.0], "yaw": yaw}, []
+            for level, step in ((2, 2), (1, 1)):        # red first, to the far end, then blue between them
+                spot = {**tower, "xyz": [x, y - math.copysign(0.08 * step, y), 0]}
+                above, at = over(tower, 0.072 + level * LAYER, 0.022 + level * LAYER)
+                high, on = over(spot, 0.090, 0.027)
+                moves += [(above, 1.0, 8), (at, 1.0, 8), (at, 0.0, 20), (above, 0.0, 10), (high, 0.0, 14), (on, 0.0, 14), (on, 1.0, 14),
+                          (high, 1.0, 14)]
+        elif spec["target"] in STACKS:
             where = {o["name"]: o for o in world.objects if o["kind"] == "block"}
             if who == "exact":
                 where = {**where, place["name"]: place, **world.moved_blocks}
@@ -269,7 +318,7 @@ def make_script(world: World, spec: dict, who: str) -> Script:
 def room(spec: dict, config: dict) -> dict:
     """The moves and the time a program may take. The usual ones are enough for one block onto another; a tower gets them
     for every block that has to be moved, or the limit would decide instead of the skill."""
-    times = max(1, len(STACKS.get(spec["target"], ())) - 1)
+    times = max(1, len(BLOCKS.get(spec["target"], ())) - 1)
     return {name: config[name] * times for name in ("max_steps", "program_timeout")}
 
 
@@ -308,6 +357,13 @@ def judge(world: World, spec: dict) -> dict:
         held = [name.split("_")[0] for name in names if world.touches_gripper(name)]
         outcome = f"{held[0]} still in the gripper" if held else "ok" if right == len(names) else \
             "only blue on green" if right == 2 else "no tower"
+        return {"ok": outcome == "ok", "outcome": outcome}
+    if spec["target"] == ROW:
+        places = [world.data.body(name).xpos for name in BLOCKS[ROW]]
+        held = [name.split("_")[0] for name in BLOCKS[ROW] if world.touches_gripper(name)]
+        high = [name.split("_")[0] for name, place in zip(BLOCKS[ROW], places) if abs(place[2] - BLOCK / 2) > IN_ROW["z"]]
+        outcome = f"{held[0]} still in the gripper" if held else f"{' and '.join(high)} not on the table" if high else \
+            not_in_a_row([place[:2] for place in places]) or "ok"
         return {"ok": outcome == "ok", "outcome": outcome}
     height = float(world.data.body(spec["target"]).xpos[2])
     return {"ok": height > LIFTED, "outcome": "ok" if height > LIFTED else "not lifted"}

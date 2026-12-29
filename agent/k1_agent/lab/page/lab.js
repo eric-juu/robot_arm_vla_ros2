@@ -44,7 +44,7 @@ function names(model) {
   return [name + (effort ? ` (${effort})` : ""), TOOLS[provider] || provider];
 }
 const oneName = (model) => names(model)[0];
-const taskName = (scene, target) => scene === "sophia" ? `Press ${target.split("+").map((b) => b.toUpperCase().replace("_", " ")).join(", then ")} on the Sophia Lake` : target === "red_on_blue" ? "Stack the red block on the blue one" : target === "red_on_blue_on_green" ? "Build a tower: green, blue, then red" : "Pick up the red block";
+const taskName = (scene, target) => scene === "sophia" ? `Press ${target.split("+").map((b) => b.toUpperCase().replace("_", " ")).join(", then ")} on the Sophia Lake` : target === "red_on_blue" ? "Stack the red block on the blue one" : target === "red_on_blue_on_green" ? "Build a tower: green, blue, then red" : target === "blocks_in_a_row" ? "Take the tower apart into a row" : "Pick up the red block";
 
 // ---- state ----
 
@@ -627,11 +627,8 @@ async function showLearning(id, again) {
 
 $("new-job").addEventListener("click", () => {
   shown = null;
-  const tasks = library.job_tasks || {}, known = state && state.models || [], learned = library.learned || [];
-  if (!$("j-task").options.length) {
-    $("j-task").replaceChildren(...Object.entries(tasks).map(([k, t]) => new Option(taskName(t.scene, t.target), k)));
-    pickJob();
-  }
+  const known = state && state.models || [], learned = library.learned || [];
+  if (!steps.length) addStep();
   const choices = () => known.map((m) => Object.assign(new Option(names(m.model).join(" · "), m.model), {disabled: !m.ready}));
   const before = $("j-model").value, teacher = $("j-teacher").value;
   $("j-model").replaceChildren(...choices());
@@ -654,17 +651,40 @@ $("new-job").addEventListener("click", () => {
   renderLists();
   scrollTo(0, 0);
 });
-function pickJob() {
-  const task = library.job_tasks[$("j-task").value];
-  $("j-prompt").value = task.prompt;
-  $("j-fault").replaceChildren(new Option("nothing", ""), ...Object.entries(task.faults).map(([k, text]) => new Option(text, k)));
+const MOST_STEPS = 10;
+let steps = [];                                         // the form's steps: {task, prompt}
+function addStep() {
+  const all = library.job_tasks, usual = Object.keys(all).filter((k) => !steps.length || all[k].scene === all[steps[0].task].scene);
+  const last = steps.length && steps[steps.length - 1].task, task = usual.find((k) => steps.length && k !== last) || usual[0];
+  steps.push({task, prompt: all[task].prompt});
+  showSteps();
 }
-$("j-task").addEventListener("change", pickJob);
+function showSteps() {
+  const all = library.job_tasks;
+  $("j-steps").replaceChildren(...steps.map((step, i) => {
+    const choices = Object.entries(all).filter(([, t]) => !i || t.scene === all[steps[0].task].scene);      // the same things stay on the table
+    const pick = el("select", {}, ...choices.map(([k, t]) => new Option(taskName(t.scene, t.target), k))), text = el("textarea", {rows: 3, maxLength: 2000, value: step.prompt});
+    pick.value = step.task;
+    pick.addEventListener("change", () => {
+      steps[i] = {task: pick.value, prompt: all[pick.value].prompt};
+      if (!i) steps = steps.filter((s) => all[s.task].scene === all[pick.value].scene);
+      showSteps();
+    });
+    text.addEventListener("input", () => { step.prompt = text.value; });
+    return el("div", {}, el("label", {className: "field"}, steps.length > 1 ? `Step ${i + 1}` : "Job", pick), el("label", {className: "field"}, "Instruction", text),
+      i ? el("button", {type: "button", textContent: `Remove step ${i + 1}`, onclick: () => { steps.splice(i, 1); showSteps(); }}) : null);
+  }));
+  $("j-add").disabled = steps.length >= MOST_STEPS;
+  const fault = $("j-fault").value, faults = all[steps[0].task].faults;
+  $("j-fault").replaceChildren(new Option("nothing", ""), ...Object.entries(faults).map(([k, words]) => new Option(words, k)));
+  $("j-fault").value = fault in faults ? fault : "";
+}
+$("j-add").addEventListener("click", addStep);
 $("j-run").addEventListener("click", async () => {
   $("j-run").disabled = true;
   $("j-error").textContent = "";
   try {
-    const {id} = await act("run-job", {job: {task: $("j-task").value, prompt: $("j-prompt").value, model: $("j-model").value, teacher: $("j-teacher").value, start_empty: $("j-empty").checked,
+    const {id} = await act("run-job", {job: {steps, model: $("j-model").value, teacher: $("j-teacher").value, start_empty: $("j-empty").checked,
       max_cost_usd: +$("j-cost").value, attempts: +$("j-attempts").value, rounds: +$("j-rounds").value, max_trial_usd: +$("j-trial").value,
       learn_usd: +$("j-learn").value, learn_minutes: +$("j-minutes").value, seed: +$("j-seed").value, fault: $("j-fault").value}});
     await loadLibrary();
@@ -686,13 +706,16 @@ async function showJob(id, again) {
   if (!news) return;
   $("jr-actions").dataset.active = active;
   const j = next, spec = j.spec, last = j.rounds[j.rounds.length - 1], status = j.status === "running" && !active ? "paused" : j.status;
-  $("jr-name").textContent = spec.prompt;
+  const plan = spec.steps || [spec], many = plan.length > 1, at = (j.past || []).length;
+  $("jr-name").textContent = many ? spec.name : spec.prompt;
+  $("jr-steps").replaceChildren(...(many ? plan.map((s, i) => el("li", {}, el("strong", {textContent: `${s.name}: ${i < at || status === "done" ? "done" : i > at ? "not started" :
+    status === "running" ? "working on it" : status}`}), el("br"), s.prompt)) : []));
   const other = spec.teacher && spec.teacher !== spec.model ? `, and ${names(spec.teacher).join(" · ")} practises` : "";
   $("jr-about").textContent = `${names(spec.model).join(" · ")}${other ? " does the job" : ""}${other}. Started ${j.started}. So far ${money(j.cost_usd)} of at most ${money(spec.max_cost_usd)}. ` +
     `Skills at the start: ${j.started_with.join(", ") || "none"}.${spec.fault ? ` Broken on purpose: ${library.job_tasks[spec.task].faults[spec.fault]}.` : ""}`;
   $("jr-status").className = `verdict ${status === "done" ? "good" : status === "needs a person" ? "error" : ""}`;
   $("jr-status").textContent = {running: "Working on it", paused: "Paused", done: "Done", "needs a person": "Needs a person"}[status];
-  $("jr-note").textContent = !active ? j.note : last && last.accepted == null ? (last.program ? `Testing its skill without AI: ${last.rows.length} of ${spec.checks} layouts.` : "Practising.") : "Trying the task.";
+  $("jr-note").textContent = !active ? j.note : (many ? `Step ${at + 1} of ${plan.length}. ` : "") + (last && last.accepted == null ? (last.program ? `Testing its skill without AI: ${last.rows.length} of ${spec.checks} layouts.` : "Practising.") : "Trying the task.");
   const limit = el("input", {type: "number", min: 0.01, max: 1000, step: "any", value: spec.max_cost_usd, ariaLabel: "Limit for everything in US$", style: "width: 90px"});
   const goOn = async (more) => { try { await act("resume-job", {id, max_cost_usd: +limit.value, ...more}); } catch (e) { alert(e.message); } };
   $("jr-actions").replaceChildren(...(active ? [] : [
@@ -706,11 +729,12 @@ async function showJob(id, again) {
       show("empty");
       await loadLibrary();
     }})]));
-  const kinds = {attempt: "Tried", decide: "Decided", practice: "Practised", test: "Tested the skill", done: "Done", "needs a person": "Asks for a person"};
+  const kinds = {attempt: "Tried", decide: "Decided", practice: "Practised", test: "Tested the skill", step: "Next step", done: "Done", "needs a person": "Asks for a person"};
   $("jr-log").replaceChildren(el("thead", {}, el("tr", {}, ...["Step", "What happened", "Cost", "What really happened (it can't see this)"].map((t) => el("th", {scope: "col", textContent: t})))),
     el("tbody", {}, ...j.log.map((e) => {
-      const target = e.kind === "attempt" ? j.attempts : e.kind === "practice" ? j.rounds[e.round].practice : null;
-      return el("tr", {}, el("th", {scope: "row"}, target ? el("button", {className: "link", textContent: kinds[e.kind], title: "See every step", onclick: () => showRun(target)}) : kinds[e.kind] || e.kind, el("small", {textContent: e.at})),
+      const target = e.run || (e.kind === "attempt" ? j.attempts : e.kind === "practice" ? j.rounds[e.round].practice : null);
+      return el("tr", {}, el("th", {scope: "row"}, target ? el("button", {className: "link", textContent: kinds[e.kind], title: "See every step", onclick: () => showRun(target)}) : kinds[e.kind] || e.kind,
+        el("small", {textContent: many && e.step != null ? `${e.at}, step ${e.step + 1}` : e.at})),
         el("td", {textContent: e.text}), el("td", {textContent: e.cost_usd == null ? "–" : money(e.cost_usd)}),
         el("td", {textContent: e.truth ? (e.truth === "ok" ? "the task was done" : e.truth) : "–"}));
     })));

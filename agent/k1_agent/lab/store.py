@@ -316,11 +316,11 @@ class Store:
     # ---- jobs, and the skills they learned ----
 
     def new_job(self, spec: dict, versions: dict) -> str:
-        from k1_agent.lab.coordinator import attempts_of, check as check_job
+        from k1_agent.lab.coordinator import attempts_of, check as check_job, step_spec
 
         spec = check_job(spec)
         key = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
-        run = self.new_run(attempts_of(spec), versions, job=key)
+        run = self.new_run(attempts_of(step_spec(spec, 0)), versions, job=key)
         skills = os.path.join(self.run_dir(run), "skills")
         if spec["start_empty"]:
             os.makedirs(skills)
@@ -329,7 +329,7 @@ class Store:
         started_with = [s["name"] for s in SkillLibrary(skills).list()]
         self._write(os.path.join(self.folder, "jobs", key + ".json"),
                     {"spec": spec, "started": time.strftime("%Y-%m-%d %H:%M"), "status": "running", "note": "", "versions": versions,
-                     "attempts": run, "rounds": [], "log": [], "put_right": 0, "repairable": False, "started_with": started_with})
+                     "attempts": run, "rounds": [], "past": [], "begin": None, "log": [], "put_right": 0, "repairable": False, "started_with": started_with})
         return key
 
     def _job(self, key: str) -> str:
@@ -346,11 +346,21 @@ class Store:
         with self._lock:
             self._write(path, {**_json(path), **changes})
 
+    def next_step(self, key: str, spec: dict, begin: dict | None, line: dict):
+        """A step is done. `spec`: the job as the next step sees it; begin: where the blocks lie now; line: for the log."""
+        from k1_agent.lab.coordinator import attempts_of
+
+        about = self.job(key)
+        run = self.new_run(attempts_of(spec), about["versions"], job=key)
+        shutil.copytree(os.path.join(self.run_dir(about["attempts"]), "skills"), os.path.join(self.run_dir(run), "skills"))
+        self.update_job(key, past=[*about.get("past", []), {k: about[k] for k in ("attempts", "rounds")}], attempts=run, rounds=[],
+                        begin=begin, put_right=0, log=[*about["log"], line])
+
     def add_round(self, key: str):
         """A practice session is about to begin."""
         about = self.job(key)
-        spec, number = about["spec"], len(about["rounds"])
-        run = self.new_run({**self.run(about["attempts"])["experiment"], "name": f"{spec['name'][:50]}: practice {number + 1}", "trials": 1,
+        spec, number, step = about["spec"], len(about["rounds"]), self.run(about["attempts"])["experiment"]
+        run = self.new_run({**step, "name": f"{step['name'].removesuffix(': attempts')}: practice {number + 1}", "trials": 1,
                             "models": [spec.get("teacher") or spec["model"]], "seed": spec["practice_seed"] + number}, about["versions"], job=key)
         self.update_job(key, rounds=[*about["rounds"], {"practice": run, "program": None, "rows": [], "accepted": None}])
 
@@ -360,11 +370,12 @@ class Store:
         self.update_job(key, rounds=rounds)
 
     def job_result(self, key: str) -> dict:
-        """The job with its cost so far and the skills it wrote."""
+        """The job with its cost so far, all its tries and the skills it wrote. attempts and rounds are those of the step it is at."""
         about = self.job(key)
-        attempts, skills = self.rows(about["attempts"]), []
+        steps = [*about.get("past", []), about]
+        attempts, skills = [{**r, "step": i} for i, step in enumerate(steps) for r in self.rows(step["attempts"])], []
         cost = sum(r.get("cost_usd") or 0 for r in attempts)
-        for number, turn in enumerate(about["rounds"]):
+        for number, turn in ((n, turn) for step in steps for n, turn in enumerate(step["rounds"])):
             for session in self.rows(turn["practice"]):
                 cost += session.get("cost_usd") or 0
                 library = SkillLibrary(os.path.join(self.trial_dir(turn["practice"], session["model"], 0), "skills"))
@@ -386,7 +397,7 @@ class Store:
     def delete_job(self, key: str):
         """The job and its runs. What it learned stays in the library."""
         about = self.job(key)
-        for run in (about["attempts"], *(turn["practice"] for turn in about["rounds"])):
+        for run in (r for step in [*about.get("past", []), about] for r in (step["attempts"], *(turn["practice"] for turn in step["rounds"]))):
             try:
                 self.delete_run(run)
             except ExperimentError:                 # already gone

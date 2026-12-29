@@ -230,6 +230,21 @@ def test_a_tower_whose_lowest_block_hides_is_seen_from_another_side():
         assert first["result"] == b.UNKNOWN and look.look_at_stack()["result"] == b.WORKED
 
 
+def test_a_row_counts_only_if_it_is_one():
+    joints, spec, order = PHYSICS_POSES["overview"]["joints"], {"target": tr.ROW, "scene": "tower"}, ("green", "blue", "red")
+    lay = lambda *places: {f"{c}_block": [x, y, 0.0151, 1, 0, 0, 0] for c, (x, y) in zip(order, places)}      # noqa: E731
+    with PhysicsSim(scene="tower") as sim, K1Client(sim.url, sim.token) as client:
+        for lying, expected in ((lay((0.24, 0.15), (0.25, 0.07), (0.25, -0.01)), "worked"), (lay((0.24, 0.0), (0.24, 0.15), (0.25, 0.08)), "middle"),
+                                (tr.standing(tr.BLOCKS[tr.ROW], 0.25, 0.0, 0.2), "stands on")):
+            sim.reset(joints, change={"lying": lying})
+            client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=client.state_seq)
+            look = bl.RowCheck(Primitives(client, allow_motion=True, max_steps=1000), order, tr.not_in_a_row)
+            found = look.look_at_stack()
+            assert expected in found["result"] + found["why"] and look.missing() == "", found
+            with sim._lock:
+                assert tr.judge(sim.world, spec)["ok"] == (expected == b.WORKED)
+
+
 def test_a_pick_needs_both_witnesses():
     table = {"seen": True, "pixel": [300, 100], "off": 0.4, "x": 0.3, "y": 0.0}
     held, gone = {"seen": True, "pixel": [285, 280], "off": 30.0}, {"seen": False}

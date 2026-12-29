@@ -49,7 +49,7 @@ The simulator uses MuJoCo physics: motors with limited strength that sag under l
 
 ### The public showcase
 
-`k1-agent demo site` builds the same simulator as a page that needs no server, from the files in [`showcase/`](../showcase): MuJoCo runs in the visitor's browser. It has the scenes and the experiments without AI. To look at it: `python -m http.server -d site 8000`. To publish it on GitHub Pages: on GitHub, Actions, "Publish the demo", Run workflow (once before that: Settings, Pages, choose "GitHub Actions" as the source).
+`k1-agent demo site` builds the same simulator as a page that needs no server, from the files in [`showcase/`](../showcase): MuJoCo runs in the visitor's browser. It tells how the arm learned to build a tower, from saved runs, and has the scenes and the experiments without AI. The story's pictures, recordings and numbers are in `showcase/story/`; `python -m k1_agent.story` makes them again (see the top of `k1_agent/story.py`). To look at it: `python -m http.server -d site 8000`. To publish it on GitHub Pages: on GitHub, Actions, "Publish the demo", Run workflow (once before that: Settings, Pages, choose "GitHub Actions" as the source).
 
 ## The Lab: comparing models
 
@@ -70,7 +70,7 @@ Costs are at API prices. With a subscription nothing is billed per trial, but ev
 
 Experiments in `agent/experiments/`, and suites in `agent/experiments/suites/`, are shared through git: to add one, press Export and put the file there. Your own experiments, and all runs with their pictures, are in `~/.k1_agent/experiments`. The file format is described at the top of `k1_agent/lab/trials.py`. `k1-agent eval` (next to it, in the terminal) has other tasks, in a simpler simulator and on the real arm.
 
-**Jobs** give the AI an instruction and leave it alone: it tries, practises if it keeps failing, writes and tests its own skill, and goes back to the task. One model can do the work and a stronger one the practice. For now three tasks, in the simulator: two buttons, stacking two blocks, and a tower of three. See [docs/architecture.md](../docs/architecture.md).
+**Jobs** give the AI an instruction and leave it alone: it tries, practises if it keeps failing, writes and tests its own skill, and goes back to the task. One model can do the work and a stronger one the practice. A job can have several steps, each checked before the next one starts. For now four tasks, in the simulator: two buttons, stacking two blocks, a tower of three, and taking that tower apart into a row. See [docs/architecture.md](../docs/architecture.md).
 
 **Can it learn by itself?** gives a model a task without any skill, lets it practise and write one, and tests that with a fresh AI. See [docs/learning.md](../docs/learning.md).
 
