@@ -95,7 +95,7 @@ def build(out: str):
                          f"{mujoco.__version__} (pip install mujoco=={version})")
     for folder in ("vendor", "models"):
         os.makedirs(os.path.join(out, folder), exist_ok=True)
-    shutil.copytree(PAGE, out, dirs_exist_ok=True)         # the page, and its story (k1_agent/story.py)
+    shutil.copytree(PAGE, out, dirs_exist_ok=True)         # the page, and its recordings (story/)
     for package, (_, _, wanted) in LIBRARIES.items():
         with tarfile.open(fileobj=io.BytesIO(download(package))) as archive:
             for source, target in wanted.items():

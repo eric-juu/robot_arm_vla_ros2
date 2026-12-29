@@ -64,22 +64,22 @@ function evidence(step, {job}) {
       const pick = (i) => { place.replaceChildren(pictures(attempts[i], 34, choice)); [...choice.children].forEach((b, k) => b.setAttribute("aria-pressed", k === i)); };
       choice.append(...["First try", "Second try"].map((textContent, i) => el("button", {type: "button", textContent, onclick: () => pick(i)})));
       pick(0);
-      return [p("A fresh AI gets the instruction, the wrist camera and small moves. Helium's two tries took 19 and 17 minutes. Each was cut off when it had cost $2."), place];
+      return [p("The AI gets the instruction and the wrist camera, and moves the arm in small steps. Both tries were stopped when they had cost $2."), place];
     }
-    case "check": return [p("The AI has to say it is done, and a separate camera check, without an AI, has to agree. It looks at the top block from two places. If a try fails twice and nothing looks broken, practice starts."),
+    case "check": return [p("The AI says whether it is done, and a separate camera check has to agree. After two failures, practice starts."),
       el("ol", {className: "verdicts"}, ...tries.map((t) => el("li", {}, tower(t.text.startsWith("Worked") ? "ok" : "none"), el("span", {}, el("strong", {textContent: t.text.startsWith("Worked") ? "AI: done" : "AI: not done"}), ` Camera: ${said(t)}`))))];
     case "practise": {
       const worked = practice.outcomes.filter((o) => o === "ok").length;
-      return [p("Neon may start again as often as it likes, and ask the simulator what really happened. It writes a program, tries it and repairs it: 70 layouts in 56 minutes, for $4.74. The first 15 all ended without a tower."),
+      return [p("A stronger model writes a program, tries it and fixes it. This took 70 attempts, 56 minutes and $4.74."),
         towers(practice.outcomes, `${worked} of ${practice.outcomes.length} practice layouts ended with a tower, most of them after the 15th`),
         el("p", {className: "key"}, ...Object.entries(ENDS).map(([end, text]) => el("span", {}, tower(end), text))),
-        el("p", {className: "small", textContent: "Some of the later failures were on purpose: Neon set up wrong towers to see whether its program would notice."})];
+        el("p", {className: "small", textContent: "Some of the later failures were on purpose, to test whether the program notices a wrong tower."})];
     }
-    case "test": return [p("The program runs alone on 20 layouts it has never seen. It must build at least 18 towers, and never say “done” when it isn't. This one built all 20."),
+    case "test": return [p("The program runs without an AI from 20 new starts. It has to build at least 18 towers, and never say “done” when it isn't. This one built all 20."),
       towers(test.map((ok) => ok ? "ok" : "no tower"), `${test.filter(Boolean).length} of ${test.length} test layouts worked`)];
-    case "save": return [p("A skill is a note for the next AI and a program that needs no AI. No person edited this one."),
+    case "save": return [p("The program is saved as a skill, with a note for the next AI. No person edited it."),
       el("div", {className: "codes"}, el("div", {}, el("h3", {textContent: "The note"}), file("story/skills/job.md")), el("div", {}, el("h3", {textContent: "The program"}), file("story/skills/job.py")))];
-    case "again": return [p("Helium reads the skill, runs its program once and checks the result. The same cheap model that used up $2 twice now builds the tower in 90 seconds, for 8 cents."), pictures(attempts[2], 226)];
+    case "again": return [p("The cheap model runs the saved program. The tower is done in 90 seconds, for 8 cents."), pictures(attempts[2], 226)];
   }
 }
 
@@ -117,14 +117,12 @@ function results(rows) {
 startPlay();
 try {
   const story = await (await get("story/story.json")).json();
-  $("grasp-old").textContent = story.grasp.old;
-  $("grasp-new").textContent = story.grasp.new;
   loop(story);
   results(story.results);
   new IntersectionObserver((entries, me) => {
     if (!entries.some((e) => e.isIntersecting)) return;
     me.disconnect();
-    import("./tower.js").then((m) => m.startTower(story)).catch((error) => {
+    import("./tower.js").then((m) => m.startTower()).catch((error) => {
       console.error(error);
       $("old-says").textContent = `The 3D view could not start: ${error.message}`;
       $("new-says").textContent = "";

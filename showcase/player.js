@@ -1,4 +1,4 @@
-// Recordings of the arm (made by k1_agent/story.py), shown in 3D. One world is enough for all of them: it is put into a
+// Recordings of the arm, shown in 3D. One world is enough for all of them: it is put into a
 // recording's position just before a view is drawn.
 import loadMujoco from "./vendor/mujoco.js";
 import {World} from "./sim.js";

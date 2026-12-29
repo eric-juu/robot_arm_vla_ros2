@@ -1,23 +1,20 @@
-// The simulator to play with: drag the board or the block, let the arm go for it, run experiments as fast as the browser
-// can, and replay single trials live.
-import {get, openWorld} from "./player.js";
-import {checkSpec, likelyRange, prepare, runTick, runTrial, sample, stepToward} from "./sim.js";
+// The simulator to play with: drag the board or the block, and let the arm go for it.
+import {openWorld} from "./player.js";
+import {prepare, runTick, stepToward} from "./sim.js";
 import {View} from "./draw.js";
 
 const $ = (id) => document.getElementById(id);
 const FIRST = "sophia";                 // the scene the page opens with: "sophia" (the dev board) or "tabletop" (a block)
 const WORDS = {
-  sophia: {title: "Move the board. See if the arm still finds the button.", go: "Press reset", swap: "Use a block instead", thing: "board"},
-  tabletop: {title: "Move the block. See if the arm still picks it up.", go: "Pick it up", swap: "Use the dev board instead", thing: "block"},
+  sophia: {title: "Move the board, then press reset", go: "Press reset", swap: "Use a block instead", thing: "board"},
+  tabletop: {title: "Move the block, then pick it up", go: "Pick it up", swap: "Use the dev board instead", thing: "block"},
 };
-const JOINTS = ["shoulder pan", "shoulder lift", "elbow", "wrist roll", "wrist flex", "gripper roll", "gripper"];
-const MOST = 0.04, TICK = 0.05;         // how far from its saved place a thing may go, m (the experiments' limit); and s between commands
+const MOST = 0.04, TICK = 0.05;         // how far from its saved place a thing may go, m; and s between commands
 const name = (target) => target.toUpperCase().replace("_", " ");
-const abouts = {}, worlds = {};
-let view, world, live = null, wanted = null, gripper = 1, running = false, cancelled = false, extra = {}, kept = {};
+const worlds = {};
+let view, world, live = null, wanted = null, gripper = 1, running = false, cancelled = false;
 let place = {x: 0, y: 0, yaw: 0}, moved = false, held = null;
 
-function say(text, error) { $("status").textContent = text; $("status").className = error ? "error" : ""; }
 const tell = (text) => { if ($("says").textContent !== text) $("says").textContent = text; };
 const who = () => document.querySelector("[name=who]:checked").value;
 
@@ -26,9 +23,6 @@ async function openScene(scene) {
   world = worlds[scene] ??= await openWorld(scene);
   const words = WORDS[scene], {about} = world;
   $("title").textContent = words.title; $("go").textContent = words.go; $("swap").textContent = words.swap;
-  $("target").replaceChildren(...about.targets.map((t) => new Option(name(t), t)));
-  if (about.targets.includes("rst")) $("target").value = "rst";       // the easiest one to reach
-  $("target-field").hidden = about.targets.length < 2;
   view.load(world);
   const [x, y] = about.subject.xyz, half = (about.subject.size || [])[0] / 2;
   view.mark(world.board ? [[0, 0], [about.size[0], 0], about.size, [0, about.size[1]]].map(([a, b]) => world.onBoard(about.subject, a, b, 0)) :
@@ -59,12 +53,11 @@ function putBack() {
   world.change({});
   world.place(world.about.overview, 1);
   put(0, 0, 0);
-  tell(`The arm has saved where the ${WORDS[world.about.scene].thing} is now. Move it and try again.`);
-  showJoints();
+  tell(`The arm remembers where the ${WORDS[world.about.scene].thing} is now.`);
 }
 function hasMoved() {
   moved = true;
-  tell(who() === "taught" ? `The arm still goes to the outline.` : `The arm is told where it really is.`);
+  tell(who() === "taught" ? "The arm will go to the outline." : "The arm will go to the new place.");
 }
 
 function drag(canvas) {
@@ -104,8 +97,6 @@ $("view").addEventListener("keydown", (e) => {
 });
 $("back").addEventListener("click", putBack);
 $("swap").addEventListener("click", () => {
-  extra = {}; kept = {}; $("result").hidden = true;
-  say("Pick an experiment. Its results appear here.");
   busy(true);
   openScene(world.about.scene === "sophia" ? "tabletop" : "sophia").catch(failed).finally(() => { busy(false); showPlace(); });
 });
@@ -113,166 +104,34 @@ for (const r of document.querySelectorAll("[name=who]")) r.addEventListener("cha
 
 // ---- one go, live ----
 
-function start(spec, change, trial = null) {
+function start(spec) {
   if (running) return;
-  place = {x: change.x || 0, y: change.y || 0, yaw: change.yaw || 0};
-  const script = prepare(world, spec, change);
-  showPlace();
+  const script = prepare(world, spec, place);
   if (!script) { put(place.x, place.y, place.yaw); return tell("It's out of the arm's reach there. Move it closer to the outline."); }
-  live = {script, spec, trial};
+  live = {script, spec};
   cancelled = false;
   busy(true);
-  tell(trial === null ? (world.board ? "The arm goes down to press…" : "The arm goes down to grip…") : `Trial ${trial + 1}, in real time…`);
+  tell(world.board ? "Pressing…" : "Picking it up…");
 }
 $("go").addEventListener("click", () => {
   if (live) { cancelled = true; return; }
   moved = true;
-  start({scene: world.about.scene, target: world.board ? "rst" : world.about.targets[0], who: who()}, place);
+  start({scene: world.about.scene, target: world.board ? "rst" : world.about.targets[0], who: who()});
 });
 function verdict({ok, outcome}, spec) {
   const {about} = world;
-  if (ok) return world.board ? `Pressed ${name(spec.target)}.${spec.target === "rst" ? " Watch the lights: the chip restarts." : ""}` : "Got it. The block is off the table.";
+  if (ok) return world.board ? `Pressed ${name(spec.target)}.${spec.target === "rst" ? " The chip restarts." : ""}` : "Got it. The block is off the table.";
   if (spec.who === "exact" || Math.hypot(place.x, place.y) < 0.0005) return world.board ? `Missed: ${outcome}.` : "Missed: the block is still on the table.";
   if (!world.board) return `Missed. The block is ${Math.round(Math.hypot(place.x, place.y) * 1000)} mm from where the arm closed.`;
   const [a, b] = [about.subject, world.moved].map((p) => world.onBoard(p, ...about.buttons[spec.target], 0));
   return `${outcome === "missed" ? "Missed" : outcome[0].toUpperCase() + outcome.slice(1) + " instead"}. ${name(spec.target)} is ${Math.round(Math.hypot(a[0] - b[0], a[1] - b[1]) * 1000)} mm from where the arm went.`;
 }
 
-// ---- the form and experiment files ----
-
-function readForm() {
-  const vary = {...extra};
-  for (const [id, factor] of [["position_mm", 1], ["angle_deg", 1], ["motors", 0.01]]) {
-    const value = +($(id).value * factor).toFixed(6);
-    if (value) vary[id] = value; else delete vary[id];
-  }
-  return checkSpec({version: 1, name: `${$("target").value}, ${$("method").value}`, scene: world.about.scene, target: $("target").value,
-    who: $("method").value, trials: +$("count").value, seed: 1, ...kept, vary}, abouts);
-}
-$("export").addEventListener("click", () => {
-  try {
-    const {who, ...spec} = readForm(), url = URL.createObjectURL(new Blob([JSON.stringify(spec, null, 1)], {type: "application/json"}));
-    Object.assign(document.createElement("a"), {href: url, download: `${spec.name.replace(/[^\w-]+/g, "-")}.json`}).click();
-    URL.revokeObjectURL(url);
-  } catch (e) { say(e.message, true); }
-});
-$("import").addEventListener("click", () => $("file").click());
-$("file").addEventListener("change", async () => {
-  try {
-    const data = JSON.parse(await $("file").files[0].text()), spec = checkSpec(data.experiment || data, abouts);
-    if (running) throw new Error("stop the running experiment first");
-    if (spec.scene !== world.about.scene) await openScene(spec.scene);
-    $("target").value = spec.target; $("method").value = spec.who; $("count").value = spec.trials;
-    $("position_mm").value = spec.vary.position_mm || 0; $("angle_deg").value = spec.vary.angle_deg || 0; $("motors").value = +((spec.vary.motors || 0) * 100).toFixed(3);
-    extra = {...spec.vary};                 // settings this page has no field for are kept
-    kept = {name: spec.name, seed: spec.seed};
-    say(`Loaded “${spec.name}”.`);
-  } catch (e) { say(`That file can't be used: ${e.message}`, true); }
-  $("file").value = "";
-});
-
-// ---- many trials ----
-
 function busy(on) {
   running = on;
-  for (const b of document.querySelectorAll("#run-trials, #swap, #import, #back, [data-preset], [data-nudge]")) b.disabled = on;
+  for (const b of document.querySelectorAll("#swap, #back, [data-nudge]")) b.disabled = on;
   $("go").disabled = on && !live;
   $("go").textContent = live ? "Stop" : WORDS[world.about.scene].go;
-}
-$("stop").addEventListener("click", () => { cancelled = true; });
-
-$("form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  let spec;
-  if (running || !world) return;
-  try { spec = readForm(); } catch (err) { return say(err.message, true); }
-  busy(true);
-  cancelled = false;
-  $("stop").hidden = false;
-  const rows = [], before = place;
-  try {
-    for (let i = 0; i < spec.trials && !cancelled; i++) {
-      rows.push(runTrial(world, spec, i));
-      say(`${rows.length} of ${spec.trials} trials done, ${rows.filter((r) => r.ok).length} worked`);
-      await new Promise((next) => setTimeout(next));      // let the page draw
-    }
-    say(cancelled ? "Stopped early." : "");
-    showResult(spec, rows);
-  } catch (err) { say(`The simulator failed: ${err.message}`, true); }
-  $("stop").hidden = true;
-  busy(false);
-  world.place(world.about.overview, 1);
-  put(before.x, before.y, before.yaw);
-});
-for (const b of document.querySelectorAll("[data-preset]")) b.addEventListener("click", () => {
-  const [far, turned, method] = b.dataset.preset.split(",");
-  extra = {}; kept = {};
-  if (world.board) $("target").value = "rst";
-  $("position_mm").value = far; $("angle_deg").value = turned; $("method").value = method; $("motors").value = 0; $("count").value = 20;
-  $("form").requestSubmit();
-});
-
-function svg(tag, attributes, text) {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [k, v] of Object.entries(attributes)) node.setAttribute(k, v);
-  if (text) node.textContent = text;
-  return node;
-}
-const paragraph = (text, className = "") => Object.assign(document.createElement("p"), {textContent: text, className});
-
-function showResult(spec, rows) {
-  if (!rows.length) return;
-  const ok = rows.filter((r) => r.ok).length, [low, high] = likelyRange(ok, rows.length).map((v) => Math.round(v * 100)), failures = {};
-  for (const r of rows) if (!r.ok) failures[r.outcome] = (failures[r.outcome] || 0) + 1;
-  const parts = [paragraph(`${ok} of ${rows.length} worked`, "score"), paragraph(`The true success rate is likely between ${low}% and ${high}%.`)];
-  if (ok < rows.length) parts.push(paragraph(`Failures: ${Object.entries(failures).map(([k, n]) => `${k} (${n})`).join(", ")}.`));
-  const limit = spec.vary.position_mm;
-  if (limit) {
-    const box = svg("svg", {viewBox: "0 0 300 300", class: "plot", role: "group", "aria-label": "Where each trial was moved to, and whether it worked"}), scale = 126 / limit;
-    box.append(svg("line", {x1: 10, x2: 290, y1: 150, y2: 150}), svg("line", {x1: 150, x2: 150, y1: 10, y2: 290}),
-      svg("text", {x: 290, y: 164, "text-anchor": "end"}, `${limit} mm right`), svg("text", {x: 155, y: 14}, `${limit} mm away`));
-    for (const r of rows) {
-      const x = 150 - r.change.y * 1000 * scale, y = 150 - r.change.x * 1000 * scale, label = `Trial ${r.trial + 1}: ${r.ok ? "worked" : r.outcome}. Watch it.`;
-      const mark = svg("g", {tabindex: 0, role: "button", "aria-label": label});
-      mark.append(svg("title", {}, label), svg("circle", {cx: x, cy: y, r: 9, fill: "transparent"}), r.ok ? svg("circle", {cx: x, cy: y, r: 4.5, class: "ok"}) :
-        svg("path", {d: `M${x - 4} ${y - 4}l8 8m0 -8l-8 8`, class: "miss"}));
-      const watch = () => {
-        if (running || spec.scene !== world.about.scene) return;
-        start(spec, sample(spec, r.trial), r.trial);
-        $("play").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
-      };
-      mark.addEventListener("click", watch);
-      mark.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); watch(); } });
-      box.append(mark);
-    }
-    parts.push(box, paragraph("Where it was moved to, seen from the arm. Dot: worked. Cross: failed. Click one to watch it.", "small"));
-  }
-  $("result").replaceChildren(...parts);
-  $("result").hidden = false;
-}
-
-// ---- moving the arm by hand ----
-
-const sliders = JOINTS.map((joint, i) => {
-  const label = document.createElement("label"), input = Object.assign(document.createElement("input"), {type: "range", step: 0.005}), out = document.createElement("output");
-  label.append(joint, input, out);
-  input.addEventListener("input", () => {
-    if (running || !world) return showJoints();
-    if (i === 6) gripper = +input.value; else wanted[i] = +input.value;
-    out.textContent = (+input.value).toFixed(2);
-  });
-  $("joints").append(label);
-  return [input, out];
-});
-function showJoints() {
-  if (!world) return;
-  sliders.forEach(([input, out], i) => {
-    input.min = i === 6 ? 0 : world.about.limits[0][i];
-    input.max = i === 6 ? 1 : world.about.limits[1][i];
-    input.disabled = i === 6 && world.about.holds_stylus;
-    input.value = i === 6 ? gripper : wanted[i];
-    out.textContent = (+input.value).toFixed(2);
-  });
 }
 
 // ---- drawing ----
@@ -280,19 +139,17 @@ function showJoints() {
 let clock = 0, near = true;
 function frame(now) {
   requestAnimationFrame(frame);
-  if (!world || !(near || live) || (running && !live)) return;             // an experiment is using the world
+  if (!world || !(near || live) ) return;
   now /= 1000;
   clock = Math.max(clock, now - 0.15);                  // after a pause, don't race to catch up
   while (clock < now) {
     if (live) {
       runTick(world, live.script);
       if (live.script.done || cancelled) {
-        const {spec, trial} = live, text = cancelled ? "Stopped." : verdict(world.judge(spec), spec);
-        tell(trial === null ? text : `Trial ${trial + 1}. ${text}`);
+        tell(cancelled ? "Stopped." : verdict(world.judge(live.spec), live.spec));
         wanted = [...world.target]; gripper = world.gripper; live = null;
         busy(false);
         showPlace();
-        showJoints();
       }
     } else {
       world.target = stepToward(world.target, wanted, world.about.speed * TICK);
@@ -319,7 +176,6 @@ export async function startPlay() {
       from: narrow ? [0.8, -0.5, 0.46] : [0.8, -0.62, 0.42], at: narrow ? [0.15, 0, 0.13] : [0.1, -0.16, 0.13]});
     drag($("view"));
     new IntersectionObserver((entries) => { near = entries.at(-1).isIntersecting; }).observe($("view"));
-    for (const scene of Object.keys(WORDS)) abouts[scene] = await (await get(`models/${scene}.json`)).json();
     await openScene(FIRST);
     $("hint").textContent = "Drag me";
     $("wrist").hidden = false;

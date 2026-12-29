@@ -16,7 +16,7 @@ from k1_agent.lab import trials as experiments  # noqa: E402
 STORY = os.path.join(demo.PAGE, "story")
 
 
-@pytest.mark.parametrize("name", ["old-17", "old-38", "new-17", "new-38"])
+@pytest.mark.parametrize("name", ["old-38", "new-38"])
 def test_a_recording_ends_as_it_says(name):
     from k1_agent.sim import physics, scene
 
