@@ -29,7 +29,7 @@ async function openScene(scene) {
 async function choose(i) {
   const name = `${words.tapes}-${i + 1}`;
   tape = await (tapes[name] ??= openRecording(name));
-  world.change(tape.change);
+  tape.prepare(world);
   places.forEach((b, k) => b.setAttribute("aria-pressed", k === i));
   plays = false;
   show(0);

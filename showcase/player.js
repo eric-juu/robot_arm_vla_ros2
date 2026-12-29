@@ -30,6 +30,12 @@ export class Recording {
     delete this.frames;
   }
 
+  // lay the table as it was; place() also makes MuJoCo work out where a moved board is, which mj_forward alone doesn't
+  prepare(world) {
+    world.change(this.change);
+    world.place(world.about.overview, 1);
+  }
+
   // put the world where it was at `seconds`
   pose(world, seconds) {
     const at = Math.min(Math.max(seconds * this.fps, 0), this.count - 1), i = Math.floor(at), part = at - i, w = this.width;

@@ -77,6 +77,28 @@ for (const raw of specs) {
 }
 console.log(JSON.stringify(all));
 """
+# what the page draws in the board's recordings: how far (mm) the stylus is from the middle of RST and above it at its closest
+REPLAY = """
+import fs from "fs"; import zlib from "zlib";
+const {default: load} = await import("./vendor/mujoco.js"), {World} = await import("./sim.js"), {Recording} = await import("./player.js");
+const M = await load(), about = JSON.parse(fs.readFileSync("models/sophia.json")), all = [];
+const world = new World(M, new Uint8Array(zlib.gunzipSync(fs.readFileSync("models/sophia.mjb.gz"))), about);
+const tip = about.stylus[1], rst = Number(Object.entries(about.plungers).find(([, name]) => name === "rst")[0]);
+for (const n of [1, 2, 3, 4]) {
+  const tape = new Recording(JSON.parse(fs.readFileSync(`story/press-${n}.json`)));
+  tape.prepare(world);
+  let best = [0, Infinity], frames = 0;
+  for (let i = 0; i < tape.count; i++) {
+    tape.pose(world, i / tape.fps);
+    const at = world.data.geom_xpos, size = world.model.geom_size, [x, y, z] = [0, 1, 2].map((k) => 1000 * (at[3 * tip + k] - at[3 * rst + k]));
+    const aside = Math.hypot(x, y), gap = z - 1000 * (size[3 * tip] + size[3 * tip + 1] + size[3 * rst + 1]);
+    if (aside < 0.8 && gap < 0.05) frames++;
+    if (Math.hypot(aside, gap) < Math.hypot(...best)) best = [aside, gap];
+  }
+  all.push([...best, frames]);
+}
+console.log(JSON.stringify(all));
+"""
 SPECS = [
     {"name": "a", "scene": "sophia", "target": "rst", "trials": 8,
      "vary": {"position_mm": 2, "angle_deg": 2, "motors": 0.1, "friction": 0.2, "stylus_mm": 0.5}},
@@ -100,6 +122,11 @@ def test_the_browser_repeats_pythons_trials(tmp_path):
     out = subprocess.run(["node", "run.mjs"], input=json.dumps(SPECS), cwd=tmp_path, capture_output=True, text=True,
                          timeout=120)
     assert out.returncode == 0, out.stderr[-2000:]
+    (tmp_path / "replay.mjs").write_text(REPLAY)
+    replay = subprocess.run(["node", "replay.mjs"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert replay.returncode == 0, replay.stderr[-2000:]
+    for number, (aside, gap, frames) in enumerate(json.loads(replay.stdout), 1):
+        assert aside < 0.8 and gap < 0.05 and frames >= 3, f"press-{number}: the page doesn't show the tip on RST"
     for spec, browser in zip(specs, json.loads(out.stdout)):
         python = experiments.run_practice(spec, spec["models"][0])
         assert [(r["outcome"], r.get("bumps")) for r in browser] == [(r["outcome"], r.get("bumps")) for r in python]
