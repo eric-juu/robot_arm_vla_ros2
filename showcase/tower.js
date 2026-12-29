@@ -29,7 +29,7 @@ export async function startTower() {
   let before = performance.now();
   requestAnimationFrame(function frame(now) {
     requestAnimationFrame(frame);
-    const passed = Math.min((now - before) / 1000, 0.1);
+    const passed = Math.min((now - before) / 1000, 0.5);
     before = now;
     if (!seen.size) return;                 // it waits while nobody looks
     if (plays) { time = Math.min(time + 2 * passed, length); if (time >= length) { plays = false; button(); } }

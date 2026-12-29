@@ -22,27 +22,21 @@
 
   <main>
     <section id="play" aria-label="Simulator">
-      <canvas id="view" tabindex="0" aria-label="The simulated arm in 3D. Arrow keys move the object on the table; comma and full stop turn it."></canvas>
-      <p id="hint" hidden></p>
+      <canvas id="view" aria-label="The simulated arm in 3D. Drag to look around."></canvas>
       <p id="wrist" hidden><span>Wrist camera</span></p>
       <div class="opening">
-        <h1 id="title">Move the board, then press reset</h1>
-        <p>A simulated Unitree K1 arm, running in your browser. No AI is running here.</p>
+        <h1 id="title">Find the board and press reset</h1>
+        <p id="about">The board has been moved. A program finds it with the camera on the arm's wrist.</p>
       </div>
       <div class="desk">
-        <fieldset id="who"><legend>How does the arm know where to go?</legend>
-          <label><input type="radio" name="who" value="taught" checked><span><strong>Saved position</strong> The arm repeats a saved move.</span></label>
-          <label><input type="radio" name="who" value="exact"><span><strong>Exact position</strong> The simulator tells the arm.</span></label>
-          <label><input type="radio" name="who" value="skill"><span><strong>Skill</strong> <span id="skill-about">A program finds the board with the camera (recording, double speed).</span></span></label>
-        </fieldset>
-        <div class="row"><button class="primary" id="go" type="button" disabled>Press reset</button><button id="back" type="button" disabled>Put it back</button></div>
-        <p id="says" role="status">Loading the simulator (about 5 MB)…</p>
-        <div class="nudge" id="places" role="group" aria-label="Where it is" hidden><button type="button">Place 1</button><button type="button">Place 2</button><button type="button">Place 3</button><button type="button">Place 4</button></div>
-        <div class="nudge" id="nudge" role="group" aria-label="Move it without dragging">
-          <button type="button" data-nudge="left" aria-label="Move left">←</button><button type="button" data-nudge="up" aria-label="Move back">↑</button><button type="button" data-nudge="down" aria-label="Move forward">↓</button><button type="button" data-nudge="right" aria-label="Move right">→</button><button type="button" data-nudge="turn" aria-label="Turn by 5 degrees">Turn</button>
-          <span id="offset"></span>
+        <div>
+          <p id="where">Where is the board?</p>
+          <div class="choice" id="places" role="group" aria-labelledby="where"><button type="button" disabled>Place 1</button><button type="button" disabled>Place 2</button><button type="button" disabled>Place 3</button><button type="button" disabled>Place 4</button></div>
         </div>
-        <button class="link" id="swap" type="button" disabled>Use a block instead</button>
+        <button class="primary" id="go" type="button" disabled>Press reset</button>
+        <p id="says" role="status">Loading (about 5 MB)…</p>
+        <p class="small">Simulated Unitree K1 arm. Recordings at double speed.</p>
+        <button class="link" id="swap" type="button" disabled>Show the blocks</button>
       </div>
     </section>
 

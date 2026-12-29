@@ -23,7 +23,6 @@ export class View {
     this.controls.maxPolarAngle = 1.4;         // never level with the table, or under it
     this.controls.enableZoom = this.controls.enablePan = false;         // the page has to stay scrollable over the picture
     canvas.style.touchAction = "pan-y";
-    this.finder = new THREE.Raycaster();
     this.wrist = new THREE.PerspectiveCamera(50, 4 / 3, 0.005, 10);
     this.wrist.matrixAutoUpdate = false;
   }
@@ -69,42 +68,8 @@ export class View {
       scene.add(mesh);
       this.parts.push([g, mesh]);
     }
-    this.subject = this.parts.filter(([g]) => model.body_rootid[model.geom_bodyid[g]] === about.body).map(([, mesh]) => mesh);
-    this.outline = null;
     this.wrist.fov = model.cam_fovy[about.wrist_camera];
     this.wrist.updateProjectionMatrix();
-  }
-
-  // ---- picking things up with the mouse ----
-
-  aimAt(event) {
-    const box = this.canvas.getBoundingClientRect();
-    this.finder.setFromCamera(new THREE.Vector2(2 * (event.clientX - box.left) / box.width - 1, 1 - 2 * (event.clientY - box.top) / box.height), this.camera);
-  }
-  // where the pointer touches the board or the block, or null
-  touches(event) { this.aimAt(event); return this.finder.intersectObjects(this.subject, false)[0]?.point || null; }
-  // where the pointer is at this height above the table
-  at(event, height) { this.aimAt(event); return this.finder.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -height), new THREE.Vector3()); }
-  // the table's direction that points right, or away, on the screen
-  direction(name) {
-    const across = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0).setZ(0).normalize();
-    return name === "across" ? across : new THREE.Vector3(-across.y, across.x, 0);
-  }
-  // a point of the world, in the canvas's pixels
-  onScreen(point) {
-    const p = new THREE.Vector3(...point).project(this.camera);
-    return [(p.x + 1) / 2 * this.canvas.clientWidth, (1 - p.y) / 2 * this.canvas.clientHeight];
-  }
-
-  // a frame on the table: where the arm thinks the thing is
-  mark(corners, wide, color) {
-    const middle = corners.reduce((s, c) => [s[0] + c[0] / 4, s[1] + c[1] / 4], [0, 0]);
-    const outer = corners.map(([x, y]) => [x + Math.sign(x - middle[0]) * wide, y + Math.sign(y - middle[1]) * wide]);
-    const path = (points) => points.map(([x, y]) => new THREE.Vector2(x, y)), shape = new THREE.Shape(path(outer));
-    shape.holes.push(new THREE.Path(path(corners)));
-    this.outline = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({color}));
-    this.outline.position.z = 0.0012;
-    this.scene.add(this.outline);
   }
 
   shape(model, g) {

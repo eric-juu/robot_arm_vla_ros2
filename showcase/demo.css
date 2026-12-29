@@ -57,28 +57,14 @@ input[type=range] { accent-color: var(--ink); min-width: 0; width: 100%; height:
 /* the simulator */
 #play { position: relative; background: var(--table); overflow: hidden; }
 #view { height: 100svh; min-height: 700px; max-height: 1000px; }
-#view:focus-visible { outline-offset: -4px; }
-#view.over, #view.holding { cursor: move; }
 .opening, .desk { position: absolute; left: var(--gap); width: min(38%, 560px); pointer-events: none; display: grid; gap: 14px; }
 .opening { top: clamp(24px, 5vh, 56px); }
 .opening p { max-width: 42ch; }
 .desk { bottom: clamp(20px, 4vh, 44px); }
 .desk > * { pointer-events: auto; }
-#who { display: grid; gap: 6px; min-width: 0; }
-#who legend { padding: 0; margin-bottom: 8px; font-weight: 640; }
-#who label { position: relative; display: grid; cursor: pointer; }
-#who input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
-#who label > span { border: 2px solid var(--ink); border-radius: 4px; padding: 7px 13px 8px; font-size: 16px; line-height: 1.38; background: var(--raised); }
-#who strong { margin-right: 6px; }
-#who input:checked + span { background: var(--ink); color: var(--raised); }
-#who input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 3px; }
-#says { min-height: 3.1em; max-width: 36ch; font-size: 19px; line-height: 1.4; font-weight: 560; pointer-events: none; }
-.nudge { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.nudge button { min-width: 42px; padding: 7px 10px; }
-.nudge button[aria-pressed=true], .nudge button[aria-pressed=true]:hover { background: var(--ink); color: var(--raised); }
-#offset { font-stretch: 85%; font-variant-numeric: tabular-nums; margin-left: 8px; }
-#hint { position: absolute; left: 0; top: 0; pointer-events: none; }
-#hint { width: max-content; background: var(--ink); color: var(--raised); padding: 4px 11px; border-radius: 4px; font-size: 16px; font-weight: 600; margin: -46px 0 0 -40px; }
+#where { font-weight: 640; margin-bottom: 8px; }
+#go { justify-self: start; min-width: 132px; }
+#says { min-height: 1.4em; max-width: 36ch; font-size: 19px; line-height: 1.4; font-weight: 560; pointer-events: none; }
 /* the frame around the picture that draw.js puts in the corner */
 #wrist { position: absolute; right: 14px; top: 14px; width: calc(17vw + 4px); height: calc(17vw * .75 + 4px); border: 2px solid var(--ink); pointer-events: none; }
 #wrist span { position: absolute; top: 100%; right: -2px; background: var(--ink); color: var(--raised); font-size: 15px; padding: 2px 9px 3px; }
@@ -168,7 +154,9 @@ footer p { max-width: 90ch; }
   .opening, .desk { position: static; width: auto; padding: 18px var(--gap); }
   .desk { order: 2; padding-bottom: 26px; }
   .opening { padding-bottom: 12px; gap: 10px; }
-  #says { min-height: 2.8em; font-size: 17px; }
+  #says { font-size: 17px; }
+  #places { display: grid; grid-template-columns: repeat(4, 1fr); }
+  #places button { padding: 7px 2px; }
   #wrist { top: auto; bottom: auto; width: calc(30vw + 4px); height: calc(30vw * .75 + 4px); }
   .codes, .pair, .seen, #run { grid-template-columns: minmax(0, 1fr); }
   .towers { gap: 10px 7px; }
