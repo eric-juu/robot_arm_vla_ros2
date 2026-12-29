@@ -19,6 +19,7 @@ export class View {
     this.controls.target.set(...at);
     this.controls.minDistance = 0.12;
     this.controls.maxDistance = 2;
+    this.controls.maxPolarAngle = 1.4;         // never level with the table, or under it
     this.controls.enableZoom = this.controls.enablePan = false;         // the page has to stay scrollable over the picture
     canvas.style.touchAction = "pan-y";
     this.finder = new THREE.Raycaster();

@@ -114,6 +114,21 @@ function results(rows) {
     })));
 }
 
+// ---- the menu at the side ----
+
+function menu(open) {
+  $("side").classList.toggle("open", open);
+  $("handle").setAttribute("aria-expanded", open);
+}
+$("handle").addEventListener("click", () => menu(!$("side").classList.contains("open")));
+$("menu").addEventListener("click", (e) => { if (e.target.closest("a")) menu(false); });
+addEventListener("pointerdown", (e) => { if (!$("side").contains(e.target)) menu(false); }, {capture: true});
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !$("side").classList.contains("open")) return;
+  menu(false);
+  $("handle").focus();
+});
+
 startPlay();
 try {
   const story = await (await get("story/story.json")).json();

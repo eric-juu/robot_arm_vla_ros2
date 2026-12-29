@@ -2,10 +2,10 @@
 /* Sand is the table the arm works on, and only where something is live or was recorded. Grey is for reading. Red, green and
    blue are only ever blocks. */
 :root { color-scheme: light; --table: #c8a985; --bench: #dfe3e1; --raised: #eef0ef; --line: #a9b1ae; --ink: #171a1c; --muted: #4a5253;
-  --red: #c4322c; --green: #23793c; --blue: #2c55c4; --gap: clamp(20px, 5vw, 76px); --top: 52px; }
+  --red: #c4322c; --green: #23793c; --blue: #2c55c4; --gap: clamp(20px, 5vw, 76px); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { scroll-behavior: smooth; scroll-padding-top: var(--top); background: var(--bench); }
+html { scroll-behavior: smooth; background: var(--bench); }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 body { margin: 0; color: var(--ink); font: 17px/1.55 Archivo, system-ui, sans-serif; }
 h1, h2, h3, p, ul, ol, dl, dd, figure, pre, fieldset, blockquote { margin: 0; padding: 0; border: 0; }
@@ -32,27 +32,30 @@ input[type=range] { accent-color: var(--ink); min-width: 0; width: 100%; height:
 
 /* two or more buttons that belong together */
 .choice { display: flex; flex-wrap: wrap; min-width: 0; }
-.choice legend { padding: 0; font-size: 15px; margin-bottom: 4px; }
-.choice button, .choice label span { border-radius: 0; }
-.choice > :first-of-type, .choice label:first-of-type span { border-radius: 4px 0 0 4px; }
-.choice > :last-of-type, .choice label:last-of-type span { border-radius: 0 4px 4px 0; }
-.choice button + button, .choice label + label span { border-left: 0; }
-.choice label { position: relative; cursor: pointer; }
-.choice input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-.choice label span { display: block; border: 1px solid var(--ink); padding: 7px 15px; font-size: 16px; }
-.choice input:checked + span, .choice button[aria-pressed=true], .choice button[aria-pressed=true]:hover { background: var(--ink); color: var(--raised); }
-.choice input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 3px; }
+.choice button { border-radius: 0; }
+.choice > :first-of-type { border-radius: 4px 0 0 4px; }
+.choice > :last-of-type { border-radius: 0 4px 4px 0; }
+.choice button + button { border-left: 0; }
+.choice button[aria-pressed=true], .choice button[aria-pressed=true]:hover { background: var(--ink); color: var(--raised); }
 
-.top { position: sticky; top: 0; z-index: 5; display: flex; gap: 26px; align-items: center; padding: 0 var(--gap); height: var(--top); background: var(--bench); overflow-x: auto; white-space: nowrap; }
-.top a { text-decoration: none; font-size: 16px; padding: 8px 0; }
-.top a:hover { text-decoration: underline; text-underline-offset: 5px; }
-.top a:focus-visible { outline-offset: -3px; }
-.top .name { font-weight: 700; font-stretch: 116%; }
-.top .code { margin-left: auto; }
+/* the menu: only its handle shows, until it is opened */
+.side { position: fixed; left: 0; top: 50%; z-index: 5; display: flex; align-items: center; translate: -210px -50%; transition: translate .22s ease-out; pointer-events: none; }
+.side.open { translate: 0 -50%; }
+.side > * { pointer-events: auto; background: var(--ink); color: var(--raised); }
+#menu { box-shadow: 0 0 0 1px var(--raised); width: 210px; padding: 14px 0; display: grid; border-radius: 0 4px 4px 0; visibility: hidden; transition: visibility .22s; }
+.side.open #menu { visibility: visible; }
+#menu a { padding: 9px 22px; text-decoration: none; }
+#menu a:hover { text-decoration: underline; text-underline-offset: 4px; }
+#menu .code { margin-top: 8px; }
+#menu a:focus-visible { outline-color: var(--raised); outline-offset: -4px; }
+#handle, #handle:hover:not(:disabled) { width: 26px; height: 68px; min-height: 0; padding: 0; border: 0; border-radius: 0 4px 4px 0; background: var(--ink); box-shadow: 0 0 0 1px var(--raised); }
+#handle::before { content: ""; display: block; width: 9px; height: 9px; margin-left: 6px; border: solid var(--raised); border-width: 2px 2px 0 0; rotate: 45deg; }
+.open #handle::before { margin-left: 10px; rotate: 225deg; }
+@media (prefers-reduced-motion: reduce) { .side, #menu { transition: none; } }
 
 /* the simulator */
-#play { position: relative; background: var(--table); overflow: hidden; scroll-margin-top: var(--top); }
-#view { height: calc(100svh - var(--top)); min-height: 660px; max-height: 1000px; }
+#play { position: relative; background: var(--table); overflow: hidden; }
+#view { height: 100svh; min-height: 700px; max-height: 1000px; }
 #view:focus-visible { outline-offset: -4px; }
 #view.over, #view.holding { cursor: move; }
 .opening, .desk { position: absolute; left: var(--gap); width: min(38%, 560px); pointer-events: none; display: grid; gap: 14px; }
@@ -60,6 +63,14 @@ input[type=range] { accent-color: var(--ink); min-width: 0; width: 100%; height:
 .opening p { max-width: 42ch; }
 .desk { bottom: clamp(20px, 4vh, 44px); }
 .desk > * { pointer-events: auto; }
+#who { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-width: 0; }
+#who legend { padding: 0; margin-bottom: 8px; font-weight: 640; }
+#who label { position: relative; display: grid; cursor: pointer; }
+#who input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+#who span { border: 2px solid var(--ink); border-radius: 4px; padding: 9px 13px 11px; font-size: 15px; line-height: 1.38; }
+#who strong { display: block; font-size: 17px; }
+#who input:checked + span { background: var(--ink); color: var(--raised); }
+#who input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 3px; }
 #says { min-height: 3.1em; max-width: 36ch; font-size: 19px; line-height: 1.4; font-weight: 560; pointer-events: none; }
 .nudge { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .nudge button { min-width: 42px; padding: 7px 10px; }
@@ -149,7 +160,7 @@ footer p { max-width: 90ch; }
 
 @media (max-width: 900px) {
   body { font-size: 16px; }
-  .top { gap: 20px; }
+  :root { --gap: 34px; }
   #play { display: flex; flex-direction: column; }
   #view { height: 50svh; min-height: 320px; order: 1; }
   .opening, .desk { position: static; width: auto; padding: 18px var(--gap); }

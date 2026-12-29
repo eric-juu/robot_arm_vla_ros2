@@ -53,11 +53,11 @@ function putBack() {
   world.change({});
   world.place(world.about.overview, 1);
   put(0, 0, 0);
-  tell(`The arm remembers where the ${WORDS[world.about.scene].thing} is now.`);
+  tell(`This is the saved position. Now move the ${WORDS[world.about.scene].thing}.`);
 }
 function hasMoved() {
   moved = true;
-  tell(who() === "taught" ? "The arm will go to the outline." : "The arm will go to the new place.");
+  tell(who() === "taught" ? "The arm will go to the outline, the saved position." : "The arm will go to the new position.");
 }
 
 function drag(canvas) {
