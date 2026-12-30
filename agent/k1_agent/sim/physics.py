@@ -259,7 +259,7 @@ class World:
         """Make the world differ from the ideal one, for an experiment's trial. Everything not named is as built.
         x, y (m) and yaw (rad): where the subject is; second, third: the same for the other blocks, [x, y, yaw]; light, motors, friction: factors on the brightness, the
         motors' stiffness and their friction; lying: {block: [x, y, z, quaternion]}, where blocks were left, instead of the above; stylus: [y, z], how far its tip is off centre (m); faults: what is wrong
-        with the board (sophia.FAULTS), from the next place()."""
+        with the board (sophia.FAULTS), chip: what the chip did before (sophia.SophiaLake.history), both from the next place()."""
         model = self.model
         for name, value in self._original.items():
             getattr(model, name)[:] = value
@@ -293,6 +293,7 @@ class World:
         model.actuator_biasprm[:6, 1] *= motors
         if self.board is not None:
             self.board.faults = tuple(change.get("faults", ()))
+            self.board.history = change.get("chip")
         self._friction = [m[2] * change.get("friction", 1.0) for m in MOTORS]
         if self.holds_stylus:
             for name in ("stylus/shaft", "stylus/tip"):

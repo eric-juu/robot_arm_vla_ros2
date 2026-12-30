@@ -15,9 +15,12 @@ pytest.importorskip("PIL")
 from k1_agent.cli import load_config  # noqa: E402
 from k1_agent.lab import coordinator as co  # noqa: E402
 from k1_agent.lab import learning as ln  # noqa: E402
+from k1_agent.lab import repeats as rp  # noqa: E402
 from k1_agent.lab import trials as tr  # noqa: E402
 from k1_agent.lab.server import LabServer  # noqa: E402
 from k1_agent.lab.store import SHARED, Store, compare  # noqa: E402
+from k1_agent.sim import scene as sc  # noqa: E402
+from k1_agent.sim.physics import PHYSICS_POSES, World  # noqa: E402
 
 GOOD, LIAR, BROKEN = "claude-code:good", "claude-code:liar", "claude-code:broken"
 RST = {"version": 2, "name": "RST", "scene": "sophia", "target": "rst", "trials": 6,
@@ -70,6 +73,14 @@ if model.startswith("pupil"):
 """
             good = tools.call("practice_program", {"code": code, "layouts": 1})[0]["tries"]
             assert good[0]["task_done"] and good[0]["layout"] == 3 and good[0]["program_said"] == "done", good
+            assert ("practice_steps" in tools.available()) == config["practice"]["record"] == ("practice_steps" in args[args.index("-p") + 1])
+            if config["practice"]["record"]:
+                record = tools.call("practice_steps", {"layout": 3})[0]
+                assert "go_pose" in record["lines"][0] and "above_rst" in record["lines"][0] and " ok " in record["lines"][0], record
+                step, picture = tools.call("practice_step", {"layout": 3, "step": 1})
+                assert step["args"]["name"] == "above_rst" and len(step["joints_after"]) == 6 and picture[:2] == bytes([255, 216])
+                assert '"home"' in tools.call("practice_steps", {"layout": 2})[0]["lines"][0]
+                assert not tools.call("practice_step", {"layout": 3, "step": 999})[0]["ok"] and not tools.call("practice_steps", {"layout": 9})[0]["ok"]
             liar = "def run(k1): return {'task_done': True}"
             if model == "pupil-slow" and not skills:
                 code = liar
@@ -484,6 +495,79 @@ def test_learning_from_first_tries_to_tries_again(lab):
     wait(idle, 60)
     result = ask(f"api/learning/{key}")
     assert not result["finished"] and "spending limit" in result["note"] and result["cost_usd"] <= 0.7
+
+
+def test_repeated_practice(lab):
+    """Both versions of practice, twice each, and then every program alone on the same layouts."""
+    server, ask, wait, _ = lab
+    spec = {"task": "two-buttons", "vary": {}, "model": "claude-code:pupil", "repeats": 2, "checks": 2, "learn_usd": 1, "max_cost_usd": 1.3, "at_once": 2}
+    for wrong in ({"task": "tea"}, {"model": "exact"}, {"versions": ["x"]}, {"versions": []}, {"seed": 7}, {"practice_seed": 99}, {"repeats": 0}):
+        assert ask("api/do/run-repeats", {"repeats": {**spec, **wrong}})[0] == 400, wrong
+    clean = rp.check(spec)
+    assert rp.check(clean) == clean and [(s["trial"], s["version"]) for s in rp.sessions(clean)] == [(0, "plain"), (1, "record"), (3, "record"), (2, "plain")]
+    key = ask("api/do/run-repeats", {"repeats": spec})["id"]
+    assert not wait(idle, 240)["lab"].get("error")
+    result = ask(f"api/repeats/{key}")
+    assert not result["finished"] and "spending limit" in result["note"] and result["cost_usd"] <= 1.3
+    ask("api/do/resume-repeats", {"id": key, "max_cost_usd": 4})
+    assert not wait(idle, 240)["lab"].get("error")
+    result = ask(f"api/repeats/{key}")
+    assert result["finished"], result
+    assert [(v["version"], v["done"], v["mean"], v["low"], v["high"], v["tests"], v["false_successes"]) for v in result["lines"]] == [
+        ("plain", 2, 1, 1, 1, 4, 0), ("record", 2, 1, 1, 1, 4, 0)]
+    assert result["cost_usd"] == pytest.approx(0.8) and "go_pose" in result["lines"][1]["sessions"][0]["skills"][0]["code"]
+    library = ask("api/library")
+    assert library["repeats"][0]["id"] == key and result["practice"] not in [r["id"] for r in library["runs"]]
+    assert ask("api/do/delete-run", {"id": result["practice"]})[0] == 400
+    ask("api/do/delete-repeats", {"id": key})
+    assert ask("api/library")["repeats"] == [] and ask(f"api/runs/{result['practice']}")[0] == 400
+
+
+def test_a_practice_without_a_program_counts_as_nothing_and_one_that_broke_off_does_not_count():
+    spec = rp.check({"task": "two-buttons", "model": GOOD, "repeats": 2, "checks": 2})
+    row = {"cost_usd": 1.0, "skills": []}
+    rows = [{**row, "trial": 0, "program": "a"}, {**row, "trial": 2, "program": None}, {**row, "trial": 1, "program": None, "error": "limit"}]
+    right, lie = {"ok": True, "said": "done"}, {"ok": False, "said": "done"}
+    plain, record = rp.summary(spec, rows, {"0": {"program": "a", "rows": [right, lie]}})
+    assert ([s["score"] for s in plain["sessions"]], plain["mean"], plain["false_successes"]) == ([0.5, 0.0], 0.25, 1)
+    assert [s["score"] for s in record["sessions"]] == [None, None] and record["mean"] is None
+    assert rp.summary(spec, rows, {"0": {"program": "a", "rows": [right]}})[0]["sessions"][0]["score"] is None         # tests still running
+
+
+def test_bringing_a_frozen_chip_back():
+    spec = tr.check({**RST, "scene": "frozen-chip", "target": tr.CHIP, "trials": 12, "vary": {"position_mm": 5, "angle_deg": 5}})
+    chips = [tr.sample(spec, i)["chip"] for i in range(200)]
+    assert 0.2 < sum(c["healthy"] for c in chips) / 200 < 0.4 and {min(c["beats"] for c in chips), max(c["beats"] for c in chips)} == {5, 60}
+    assert all(r["ok"] for r in tr.run_practice(spec, "exact"))
+    blind = tr.run_practice({**spec, "vary": {}, "trials": 6}, "taught")        # it always presses and loads
+    assert {r["healthy"] for r in blind} == {True, False}
+    assert all(r["ok"] != r["healthy"] for r in blind) and {r["outcome"] for r in blind} == {"ok", "disturbed a healthy chip"}
+
+
+@pytest.mark.parametrize("healthy", [True, False])
+def test_the_chip_has_a_past(healthy):
+    world = World(sc.Scene.from_spec("frozen-chip").objects)
+    spec, board = tr.check({**RST, "scene": "frozen-chip", "target": tr.CHIP}), world.board
+    world.change({"chip": {"beats": 7, "healthy": healthy}})
+    world.place(PHYSICS_POSES["overview"]["joints"], 0.0)
+    chip = [text for _, _, text in board.read_serial("soc")]
+    assert chip[0] == "boot: chip started" and chip[-1] == ("alive 7" if healthy else "reading memory over SerialTL")
+    outcome = lambda: tr.judge(world, spec)["outcome"]  # noqa: E731
+    assert outcome() == ("ok" if healthy else "still hangs") and all(t >= 0 for _, t, _ in board.read_serial("fpga"))
+    while world.data.time < 2.5:
+        world.step()
+    assert [text for _, _, text in board.read_serial("soc")][len(chip):] == (["alive 8", "alive 9"] if healthy else [])
+    times = [t for _, t, _ in board.read_serial("fpga")]
+    assert times == sorted(times)
+    if healthy:
+        assert board.load_program(2.5) is None and outcome() == "disturbed a healthy chip"
+        return
+    assert "halt" in board.load_program(2.5) and outcome() == "still hangs"
+    board._pressed("rst", 2.6)
+    assert outcome() == "reset, but not loaded"
+    assert board.load_program(2.7) is None and outcome() == "ok"
+    board._order.append("sw1")
+    assert outcome() == "pressed sw1"
 
 
 def test_building_a_tower():

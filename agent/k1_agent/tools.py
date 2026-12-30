@@ -31,6 +31,7 @@ from k1_agent.providers.base import ToolSpec
 PROFILES = ("teach", "operate")
 TEACH_ONLY = ("teach",)
 MOTION_TOOLS = {"move_joints", "move_joint_delta", "go_pose", "go_home", "set_gripper"}
+RECORD_LINES = 60               # of a try's record at once
 PROGRAM_EYES = ["find_color", "gray_region", "color_region"]    # programs can't see images; a model on the tools is shown the frames
 
 Joint = Literal[tuple(ARM_JOINTS)]
@@ -200,6 +201,7 @@ class ArmToolbox(Toolbox):
         self._console: bool | None = None       # not asked yet
         self._loader: bool | None = None        # not asked yet
         self.practice = practice                # lab.practice.Practice, only while an AI learns a task in the simulator
+        self._layouts = {1: 0}                  # practice layout -> where its calls begin in the trace; the first one is there already
 
     # ---- session ----
 
@@ -214,6 +216,11 @@ class ArmToolbox(Toolbox):
     @property
     def has_practice(self) -> bool:
         return self.practice is not None
+
+    @property
+    def has_record(self) -> bool:
+        """May the practising AI look up every step of its tries?"""
+        return self.practice is not None and self.practice.record and self.trace is not None
 
     @property
     def has_console(self) -> bool:
@@ -431,6 +438,8 @@ class ArmToolbox(Toolbox):
         started = self.practice.new()
         if started["ok"]:
             self.prims.steps_used = 0           # every layout has the whole step budget, as the real try will
+            if self.trace is not None:
+                self._layouts[started["layout"]] = len(self.trace.entries)
         return started
 
     @tool(frame=True, needs="has_practice")
@@ -477,3 +486,56 @@ class ArmToolbox(Toolbox):
             self.trace.log("practice", code=code, tries=tries)
         self.prims.observe()
         return {"ok": True, "tries": tries, "minutes_left": self.practice.check().get("minutes_left")}
+
+    def _calls(self, layout: int) -> list[dict] | None:
+        """Every primitive call on a practice layout, in order; None if there was no such layout."""
+        start = self._layouts.get(layout)
+        if start is None:
+            return None
+        end = min((s for n, s in self._layouts.items() if n > layout), default=len(self.trace.entries))
+        return [e for e in self.trace.entries[start:end] if e["kind"] == "call"]
+
+    @tool(needs="has_record")
+    def practice_steps(self, layout: int, first: Annotated[int, Field(ge=1)] = 1) -> dict:
+        """The record of a try: every step on a practice layout in order, by a program or by hand, with what it was given
+        and whether it worked. Many measurements in a row are one line. At most 60 lines, from step `first` on. Look at one with practice_step."""
+        calls = self._calls(layout)
+        if calls is None:
+            return fail("no_such_layout", f"layouts so far: 1 to {max(self._layouts)}")
+        lines, i = [], first - 1
+        while i < len(calls) and len(lines) < RECORD_LINES:
+            name, same = calls[i]["name"], i + 1
+            while name in PROGRAM_EYES and same < len(calls) and calls[same]["name"] == name:
+                same += 1
+            if same - i > 3:
+                lines.append(f"{i + 1}-{same} {name}, {same - i} times")
+                i = same
+                continue
+            lines.append(f"{i + 1} {step_line(calls[i])}")
+            i += 1
+        return {"ok": True, "layout": layout, "steps": len(calls), "lines": lines, **({"next": i + 1} if i < len(calls) else {})}
+
+    @tool(needs="has_record")
+    def practice_step(self, layout: int, step: Annotated[int, Field(ge=1)]) -> dict:
+        """One step of a try on a practice layout: what was called, everything that came back, the joints before and after
+        it, and the camera frame taken then, if there is one."""
+        calls = self._calls(layout)
+        if calls is None or step > len(calls):
+            return fail("no_such_step", f"layouts so far: 1 to {max(self._layouts)}" if calls is None else f"this layout has {len(calls)} steps")
+        call = calls[step - 1]
+        return {"ok": True, "layout": layout, "step": step, **{k: call[k] for k in ("name", "args", "result")},
+                **{k: call[k] and [round(v, 4) for v in call[k]] for k in ("joints_before", "joints_after")}, "image": self.trace.frame(call)}
+
+
+def step_line(call: dict) -> str:
+    """A step in one line: what was called with what, and what matters of what came back."""
+    result = call["result"]
+    came = {k: v for k, v in result.items() if k not in ("ok", "joints", "limits", "poses", "lines", "blobs", "image") and v is not None}
+    if "lines" in result:
+        came["last_lines"] = [line["text"] for line in result["lines"][-3:]]
+    if result.get("blobs"):
+        came["largest"] = result["blobs"][0]
+    if call["name"] == "observe":
+        came = {k: v for k, v in came.items() if k in ("error", "message", "gripper_measured")}
+    text = json.dumps(came, default=str)
+    return f"{call['name']}({json.dumps(call['args'], default=str)}) {'ok' if result.get('ok') else 'FAILED'} {text[:400]}"

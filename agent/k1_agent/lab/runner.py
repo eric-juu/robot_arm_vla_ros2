@@ -25,7 +25,8 @@ from k1_agent.evals.evaluate import AutoOperator, Page, parse_model, versions
 from k1_agent.lab import trials as tr
 from k1_agent.lab.coordinator import Job, check as check_job
 from k1_agent.lab.learning import Learning, check as check_learning
-from k1_agent.lab.store import Store
+from k1_agent.lab.repeats import Repeats, check as check_repeats
+from k1_agent.lab.store import PARENTS, Store
 from k1_agent.pricing import Spending
 from k1_agent.primitives import Primitives
 from k1_agent.sim import scene as sc
@@ -109,7 +110,7 @@ class Lab:
 
         def body():
             end = {"state": "idle", "last": now.get("run"), "last_suite": now.get("suite"), "last_bench": now.get("bench"),
-                   "last_learning": now.get("learning"), "last_job": now.get("job")}
+                   "last_learning": now.get("learning"), "last_repeats": now.get("repeats"), "last_job": now.get("job")}
             try:
                 end.update(work() or {})
             except Exception as e:
@@ -179,6 +180,21 @@ class Lab:
         self.store.update_learning(key, note="")
         self._start({"learning": key}, lambda: Learning(self, key).run())
 
+    def run_repeats(self, spec: dict) -> str:
+        if self.busy():
+            raise Busy("something is already running; stop it or wait for it to finish")
+        key = self.store.new_repeats(spec, versions(self.config, self.config["skills_dir"]))
+        self._start({"repeats": key}, lambda: Repeats(self, key).run())
+        return key
+
+    def resume_repeats(self, key: str, max_cost_usd: float | None = None):
+        if self.busy():
+            raise Busy("something is already running; stop it or wait for it to finish")
+        if max_cost_usd is not None:
+            self.store.update_repeats(key, spec=check_repeats({**self.store.repeats(key)["spec"], "max_cost_usd": max_cost_usd}))
+        self.store.update_repeats(key, note="")
+        self._start({"repeats": key}, lambda: Repeats(self, key).run())
+
     def run_job(self, spec: dict) -> str:
         if self.busy():
             raise Busy("something is already running; stop it or wait for it to finish")
@@ -222,7 +238,7 @@ class Lab:
 
     def resume(self, key: str, max_cost_usd: float | None = None):
         about = self.store.run(key)
-        if about.get("suite") or about.get("learning") or about.get("job"):
+        if any(about.get(k) for k in PARENTS):
             raise tr.ExperimentError("this run is part of something bigger; continue that instead")
         spec = about["experiment"]
         if max_cost_usd is not None:

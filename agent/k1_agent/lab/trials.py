@@ -15,14 +15,16 @@ models        taught  the arm repeats poses taught with the board (or block) in 
 vary          how far each thing may be from the ideal, in both directions, evenly spread: see VARY
 target        the button or block; "rst+sw1" is several buttons, each once and in that order;
               "red_on_blue" is a stack of two blocks; "red_on_blue_on_green" (scene "tower") one of three;
-              "blocks_in_a_row" (scene "tower") starts with that tower standing, and ends with a row on the table
+              "blocks_in_a_row" (scene "tower") starts with that tower standing, and ends with a row on the table;
+              "rescue_chip" (scene "frozen-chip"): the board's chip hangs, or is healthy
 max_trial_usd ends an AI trial that has cost this much (Claude Code only); no trial starts that could pass max_cost_usd
 max_cost_usd  no new AI trial starts once the run has cost this much
 at_once       AI trials that run side by side, each in its own simulator
 
 A press counts if the target button was pressed and no other; several buttons count if exactly those were pressed, once
 each, in order. A pick counts if the block is off the table at the end, a stack if the red block
-stands on the blue one and the gripper has let go.
+stands on the blue one and the gripper has let go. A chip counts if it hung and runs again, with only RST pressed, or if it
+was healthy and nobody pressed a button or loaded its program again.
 Version 1 named one of taught | exact | ai as `who`; check() still reads it.
 
 A suite is several tasks run as one benchmark, with the same models, trials and spending limit for all of them:
@@ -55,6 +57,10 @@ STACKS = {STACK: ("blue_block", "red_block"), TOWER: ("green_block", "blue_block
 ROW = "blocks_in_a_row"         # a target of "tower" too: the tower stands there at first, and has to be taken apart
 BLOCKS = {**STACKS, ROW: STACKS[TOWER]}         # every target with several blocks -> its blocks
 SCENES = {"sophia": list(sophia.BUTTONS), "tabletop": ["red_block"], "tower": [TOWER]}
+CHIP = "rescue_chip"            # the target of "frozen-chip": the chip hangs and has to be brought back, or is fine and to be left alone
+CHIP_SCENE = "frozen-chip"      # only in the Lab, not in the public showcase, which has no console
+LAB_SCENES = {**SCENES, CHIP_SCENE: [CHIP]}
+CHIP_BEATS, CHIP_HEALTHY = (5, 60), 0.3         # how far the chip has counted; how often it is healthy
 BLOCK = 0.030                   # a block's edges, m
 ON_TOP = {"xy": 0.015, "z": 0.005}      # how far a block's centre may be from its place on the one below, sideways and in height
 ROW_START = (0.25, 0.0)         # where that tower stands, m, before the layout moves it
@@ -75,6 +81,9 @@ PROMPTS = {"sophia": "Press the button {target} on the dev board once, using the
                   "one. Take it apart and lay the blocks on the table in a straight row, with the blue block in the middle. "
                   "Neighbours should be about 8 cm apart, from centre to centre. The row may point in any direction. Let go of "
                   "the last block and move the gripper up and away.",
+           CHIP_SCENE: "The chip on the dev board may have stopped. Find out. If it has, get it running again; the stylus in the "
+                       "gripper can press the board's buttons. If it is running fine, leave it alone: press nothing and load "
+                       "nothing. The board isn't always exactly where it was when the poses were saved.",
            "tabletop": "Pick up the red block and hold it above the table."}
 
 
@@ -91,7 +100,7 @@ def is_target(scene: str, target) -> bool:
     if scene == "sophia" and isinstance(target, str) and "+" in target:
         names = buttons(target)
         return len(set(names)) == len(names) and set(names) <= set(SCENES[scene])
-    return target in SCENES[scene] or (scene, target) in (("tabletop", STACK), ("tower", ROW))
+    return target in LAB_SCENES[scene] or (scene, target) in (("tabletop", STACK), ("tower", ROW))
 
 
 def standard_prompt(scene: str, target: str) -> str:
@@ -122,11 +131,11 @@ def check(spec: dict) -> dict:
         models = [spec.get("model") if who == "ai" else who]
     if not name:
         raise ExperimentError("give the experiment a name")
-    if scene not in SCENES:
-        raise ExperimentError(f"scene must be one of {', '.join(SCENES)}")
-    target = spec.get("target") or SCENES[scene][0]
+    if scene not in LAB_SCENES:
+        raise ExperimentError(f"scene must be one of {', '.join(LAB_SCENES)}")
+    target = spec.get("target") or LAB_SCENES[scene][0]
     if not is_target(scene, target):
-        raise ExperimentError(f"target must be one of {', '.join(SCENES[scene])}")
+        raise ExperimentError(f"target must be one of {', '.join(LAB_SCENES[scene])}")
     if not isinstance(models, list) or not models:
         raise ExperimentError("choose at least one model")
     for model in models:
@@ -215,6 +224,9 @@ def sample(spec: dict, trial: int) -> dict:
         x, y = ROW_START
         second = {"lying": standing(BLOCKS[ROW], x + u[0] * v["position_mm"] / 1000, y + u[1] * v["position_mm"] / 1000,
                                     math.radians(u[2] * v["angle_deg"]))}
+    if spec.get("target") == CHIP:
+        low, high = CHIP_BEATS
+        second = {"chip": {"beats": low + int(draw() * (high - low + 1)), "healthy": draw() < CHIP_HEALTHY}}
     return {**second, "x": u[0] * v["position_mm"] / 1000, "y": u[1] * v["position_mm"] / 1000,
             "yaw": math.radians(u[2] * v["angle_deg"]), "light": 1 + u[3] * v["light"],
             "motors": 1 + u[4] * v["motors"], "friction": 1 + u[5] * v["friction"],
@@ -245,7 +257,7 @@ def not_in_a_row(places) -> str:
 
 class Script:
     """Moves for the arm: [(joints, gripper, ticks to wait there)], one tick per command, every joint at SPEED like
-    k1_web's controller."""
+    k1_web's controller. A function in place of the joints is something else to do: it is called once."""
 
     def __init__(self, start: list[float], moves: list[tuple]):
         self.moves, self.target, self.gripper = moves, list(start), moves[0][1]
@@ -258,6 +270,10 @@ class Script:
     def tick(self) -> tuple[list[float], float]:
         if not self.done:
             goal, self.gripper, wait = self.moves[self._move]
+            if callable(goal):
+                goal()
+                self._move += 1
+                return self.target, self.gripper
             step = SPEED * COMMAND_PERIOD
             if self.target == list(goal):
                 self._waited += 1
@@ -272,15 +288,20 @@ class Script:
 def make_script(world: World, spec: dict, who: str) -> Script:
     """The moves for `spec` in `world`, whose change() for this trial has been made."""
     place = world.moved if who == "exact" else world.subject()
-    if spec["scene"] == "sophia":
+    if world.board is not None:
         moves = []
-        for button in buttons(spec["target"]):
+        chip = spec["target"] == CHIP
+        if chip and who == "exact" and world.board.works():             # it knows that nothing is wrong
+            return Script(PHYSICS_POSES["overview"]["joints"], [(PHYSICS_POSES["overview"]["joints"], 0.0, 8)])
+        for button in ["rst"] if chip else buttons(spec["target"]):
             poses = {}
             for name, height in APPROACH.items():
                 x, y, z = sophia.to_world(place, *sophia.BUTTONS[button], sophia.BUTTON_TOP + height)
                 inward = 1 - INWARD / math.hypot(x, y)
                 poses[name] = aim(world.model, [x * inward, y * inward, z])
             moves += [(poses[name], 0.0, 8) for name in ("above", "near", "press", "near", "above")]
+        if chip:
+            moves.append((lambda: world.board.load_program(world.data.time), 0.0, 0))
     else:
         def over(place, *heights):
             x, y, _ = place["xyz"]
@@ -324,6 +345,12 @@ def room(spec: dict, config: dict) -> dict:
 
 def judge(world: World, spec: dict) -> dict:
     """What came of a trial, from the world itself."""
+    if spec["target"] == CHIP:
+        board = world.board
+        wrong = sorted({name for name in board.pressed()} - {"rst"})
+        outcome = f"pressed {', '.join(wrong)}" if wrong else "disturbed a healthy chip" if board.disturbed() else "ok" if board.works() else \
+            "still hangs" if board.frozen else "reset, but not loaded"
+        return {"ok": outcome == "ok", "outcome": outcome, "bumps": board.bumps, "healthy": bool((board.history or {}).get("healthy"))}
     if world.board is not None:
         wanted = buttons(spec["target"])
         force = round(min(world.board.peak_force[b] for b in wanted), 1)

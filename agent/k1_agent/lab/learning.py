@@ -40,6 +40,8 @@ from k1_agent.skills import SkillLibrary
 VERSION = 1
 TASKS = {"two-buttons": {"name": "Press two buttons in order", "scene": "sophia", "target": "rst+sw1",
                          "vary": {"position_mm": 5, "angle_deg": 5}},
+         "chip": {"name": "Bring a frozen chip back", "scene": tr.CHIP_SCENE, "target": tr.CHIP,
+                  "vary": {"position_mm": 5, "angle_deg": 5}},
          "stack": {"name": "Stack two blocks", "scene": "tabletop", "target": tr.STACK,
                    "vary": {"position_mm": 20, "angle_deg": 45}},
          "tower": {"name": "Build a tower of three blocks", "scene": "tower", "target": tr.TOWER,
@@ -65,7 +67,7 @@ WHAT YOU HAVE
 - practice_new_layout: start again on a new layout, as often as you like. The layouts differ the way the real ones will.
 - practice_check: what really happened on this layout. The other AI can't ask that.
 - practice_program: try a program on 1 to 3 new layouts.
-- save_skill_draft: save a skill: a note, and a program if you have one, which the other AI can start with run_skill.
+{record}- save_skill_draft: save a skill: a note, and a program if you have one, which the other AI can start with run_skill.
   Only what you save counts. Saving under the same name replaces it.
   If you save a program, let it do the whole task: it will also be run by itself, without an AI, on {checks} new layouts.
 You have about {minutes} minutes and ${usd:.2f}. The session can end without warning, so save early and save again
@@ -84,6 +86,11 @@ PROGRAMS
 A program defines `run(k1)`. It may `import math` and nothing else, and it can't see pictures, only measure them. Every
 call returns a dict with "ok". What it prints comes back to you.
 {api}"""
+
+
+RECORD = """- practice_steps and practice_step: the record of every step of your tries on a layout, by a program or by hand: what was
+  called, what came back, where the arm was before and after, and the camera frame. Use them to find where a try went wrong.
+"""
 
 
 def check(spec: dict) -> dict:
@@ -149,14 +156,15 @@ def on_workers(lab, scene: str, count: int, work) -> str:
     return "; ".join(broken)
 
 
-def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra: str = "", known: str | None = None) -> dict:
-    """One practice session, as trial 0 of `run`; returns its row. `extra` is added to what the AI is told, and the skills
-    in the folder `known` are there for it to read."""
+def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra: str = "", known: str | None = None, trial: int = 0,
+             record: bool = False) -> dict:
+    """One practice session, as `trial` of `run`; returns its row. `extra` is added to what the AI is told, and the skills
+    in the folder `known` are there for it to read. `record`: it can look up every step of its tries."""
     from k1_agent.cli import build_task_runner, make_toolbox
     from k1_agent.evals.evaluate import parse_model
     from k1_agent.prompts import api_doc
 
-    folder = lab.store.trial_dir(run, model, 0)
+    folder = lab.store.trial_dir(run, model, trial)
     shutil.rmtree(folder, ignore_errors=True)               # a session that broke off
     skills = SkillLibrary(os.path.join(folder, "skills"))
     if known:
@@ -165,10 +173,10 @@ def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra
         os.makedirs(skills.root)
     desk = PracticeDesk(worker.sim, {"seed": spec["practice_seed"], "vary": spec["vary"], "target": spec["target"], "scene": spec["scene"]},
                         spec["learn_minutes"])
-    worker.now = {"run": run, "task": "practice", "model": model, "trial": 0}
+    worker.now = {"run": run, "task": "practice", "model": model, "trial": trial}
     config = {k: v for k, v in lab.config.items() if k != "config_path"}
     timeout = 60 * (spec["learn_minutes"] + GRACE_MINUTES)
-    config.update(runs_dir=folder, skills_dir=skills.root, practice=desk.access, max_turns=400, **tr.room(spec, config),
+    config.update(runs_dir=folder, skills_dir=skills.root, practice={**desk.access, "record": record}, max_turns=400, **tr.room(spec, config),
                   claude_code={**(config.get("claude_code") or {}), "max_budget_usd": budget, "timeout": timeout},
                   antigravity={**(config.get("antigravity") or {}), "max_budget_usd": budget, "timeout": timeout},
                   codex={**(config.get("codex") or {}), "timeout": timeout})
@@ -178,14 +186,14 @@ def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra
     config["config_path"] = path
     args = argparse.Namespace(url=worker.sim.url, provider=None, model=None, profile="teach", allow_motion=True,
                               allow_enable=False, max_steps=None, attempts=None)
-    row = {"model": model, "trial": 0, "ok": False, "outcome": "broke off", "claimed": False, "said": "", "wall_s": 0.0,
+    row = {"model": model, "trial": trial, "ok": False, "outcome": "broke off", "claimed": False, "said": "", "wall_s": 0.0,
            "cost_usd": None, "budget": budget, "skills": [], "layouts": []}
     began = time.monotonic()
     try:
         desk.new()
         worker.client.clear_stopped()
         worker.client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=worker.client.state_seq)
-        task = LEARN.format(task=spec["prompt"], steps=config["max_steps"], minutes=spec["learn_minutes"], usd=budget, checks=spec["checks"],
+        task = LEARN.format(task=spec["prompt"], steps=config["max_steps"], minutes=spec["learn_minutes"], usd=budget, checks=spec["checks"], record=RECORD if record else "",
                             api=api_doc(make_toolbox(config, args, worker.client))) + extra
         run_task, _ = build_task_runner(config, args, worker.client, log=lambda text: None, spec=parse_model(model))
         result = run_task(task, "tools", worker.page.operator)

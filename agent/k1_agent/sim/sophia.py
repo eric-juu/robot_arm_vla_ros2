@@ -86,6 +86,7 @@ FAULTS = {
 }
 HANGS = "hangs"                     # the only program there is, for a board's `program` in a scene
 HANG_AFTER = 20                     # "alive" lines before it hangs
+SILENT = 10.0                       # s it has hung when a trial of the Lab begins
 SCREWS = [(4.0, 4.0), (4.0, 51.0), (96.0, 4.0), (96.0, 51.0)]
 
 
@@ -163,6 +164,7 @@ class SophiaLake:
         self._materials = {(led, color): model.material(f"sophia/{led}/{color}").id
                            for led in LEDS for color in ("red", "green")}
         self.faults: tuple = ()         # from FAULTS; takes effect at the next reset
+        self.history: dict | None = None        # {"beats": 12, "healthy": False}: the chip has been at work before the reset (see _went_on)
         self.reset()
 
     def reset(self):
@@ -189,7 +191,37 @@ class SophiaLake:
         self.waiting = self.program is not None         # for start()
         self._steps: dict[str, float] = {}              # what has happened in the frozen-chip experiment, and when
         self._why = ""                  # it failed
+        self._uptime = 0.0              # how long the board was on before the reset
+        if self.program and self.history:
+            self._went_on(**self.history)
         self._show()
+
+    def _went_on(self, beats: int, healthy: bool):
+        """For the Lab's trials: the board has been on for a while. Its chip has counted to `beats`, and then hung, SILENT seconds ago,
+        or it is healthy and goes on counting. The console shows it."""
+        self.waiting = self._will_hang = False
+        self.running, self.frozen = True, not healthy
+        self.lit |= {("soc_a", "green")}
+        self._uptime = 0.5 + beats * HEARTBEAT + (0 if healthy else SILENT)
+        self._print("fpga", -self._uptime, "ready")
+        self._print("soc", 0.5 - self._uptime, "boot: chip started")
+        for beat in range(1, int(self._uptime / HEARTBEAT) + 1):
+            for port in ("soc", "fpga"):
+                if port == "fpga" or beat <= beats:
+                    self._beats[port] = beat
+                    self._print(port, 0.5 + beat * HEARTBEAT - self._uptime, f"alive {beat}")
+                if port == "soc" and beat == beats and not healthy:
+                    self._print(port, 0.5 + beat * HEARTBEAT - self._uptime, "reading memory over SerialTL")
+        if not healthy:
+            self._steps["froze"] = -SILENT
+
+    def works(self) -> bool:
+        """Does the chip run its program, or is it just starting it?"""
+        return not self.frozen and (self.running or any(what == self._booted for _, what in self._later))
+
+    def disturbed(self) -> bool:
+        """Was a chip that ran fine reset, or its program loaded again?"""
+        return "spoiled" in self._steps
 
     def start(self, now: float):
         """Begin the frozen-chip experiment: the program was just loaded, and runs."""
@@ -221,7 +253,7 @@ class SophiaLake:
     def _print(self, port: str, now: float, text: str):
         if "unplugged" not in self.faults:
             self._printed += 1
-            self.serial[port].append((self._printed, round(now, 2), text))
+            self.serial[port].append((self._printed, round(self._uptime + now, 2), text))
 
     def read_serial(self, port: str, after: int = 0) -> list[tuple[int, float, str]]:
         """The lines a port has printed since line number `after`, each (number, time on the board, text)."""

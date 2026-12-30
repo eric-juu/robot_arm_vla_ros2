@@ -24,13 +24,33 @@ Each takes at least two steps in order, at places that move from layout to layou
 | Task | What moves | Saved poses, blind | Perfect sight |
 |---|---|---|---|
 | **Press two buttons in order** (RST, then SW1) | The board, up to 5 mm and 5° | 0 of 60 | 60 of 60 |
+| **Bring a frozen chip back** | The board, up to 5 mm and 5°; how far the chip had counted; 3 chips in 10 are healthy | fails on every healthy chip | does all |
 | **Stack two blocks** (red on blue) | Both blocks, up to 20 mm and 45° | 13 of 40 | 39 of 40 |
 | **Build a tower of three blocks** (green, blue, red from the bottom) | All blocks, up to 15 mm and 45° | 4 of 20 | 40 of 40 |
 
 So all can be done, but not often by luck. A small program that uses only the camera and ordinary moves also built 9 of 9 towers, in about 35 of the 120 moves allowed there (the other tasks allow 60).
 
 - **Buttons** count if exactly those two were pressed, once each, in order.
+- **The frozen chip** counts if it hung and runs again, with only RST pressed. A healthy chip counts if nobody pressed a button or loaded its program again. The debugger can't stop a hanging chip here, which is a guess about the real one.
 - **The stack** counts if the red block stands on the blue one and the gripper has let go. **The tower** counts if all three stand in the right order.
+
+## Repeated practice
+
+One practice can be good or bad luck: ASPIRE saw 0, 100 and 0 % for the same model and task. So **Repeated practice** in the Lab lets one model practise a task several times (3 unless you change it), each time from nothing. Every program it writes then runs without an AI on the same 50 new layouts.
+
+It can also compare two versions of practice, which differ in one thing:
+
+| Version | What the AI can see of a failed try |
+|---|---|
+| **Only the end result** | What happened in the end, what its program printed, and the last picture |
+| **Every step** | Also each step: what was called, what came back, where the arm was, and the picture taken then (`practice_steps`, `practice_step`) |
+
+- Practice number n of both versions uses the same practice layouts, and they run side by side.
+- A practice that ends without a program counts as 0. One that broke off because of the plan's limit or the connection doesn't count, and is done again when you press Continue.
+- Three practices per version can only show a big difference.
+- It scores the programs, not how an AI uses them.
+
+The code: [`repeats.py`](../agent/k1_agent/lab/repeats.py).
 
 ## Reading the result
 

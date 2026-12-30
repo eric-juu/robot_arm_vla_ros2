@@ -55,6 +55,14 @@ class Trace:
     def calls_since(self, index: int) -> list[dict]:
         return [e for e in self.entries[index:] if e["kind"] == "call"]
 
+    def frame(self, entry: dict) -> bytes | None:
+        """The camera frame that was saved with a call."""
+        try:
+            with open(os.path.join(self.dir, entry["frame"]), "rb") as f:
+                return f.read()
+        except (KeyError, OSError):
+            return None
+
     @staticmethod
     def summarize(calls: list[dict], limit: int = 40) -> str:
         """Compact text view of primitive calls, for the repair prompt."""

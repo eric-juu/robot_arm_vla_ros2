@@ -26,6 +26,8 @@
       <ul id="runs"></ul>
       <div class="head"><h2>Can it learn by itself?</h2><button id="new-learning">New</button></div>
       <ul id="learnings"></ul>
+      <div class="head"><h2>Repeated practice</h2><button id="new-repeats">New</button></div>
+      <ul id="repeats"></ul>
       <h2>Tests that run by themselves</h2>
       <div class="row"><button id="new-bench">New test</button><button id="show-failures">What keeps failing</button></div>
       <ul id="benches"></ul>
@@ -188,6 +190,39 @@
       <div class="scroll"><table id="lr-table" class="compare"></table></div>
       <h3>What they wrote</h3>
       <div id="lr-skills"></div>
+    </section>
+
+    <section id="repeats-form" class="card" hidden>
+      <h2>Repeated practice</h2>
+      <p>One model practises the same task several times, each time from nothing, because one session can be good or bad luck. Every program it writes then runs without an AI on the same new layouts.</p>
+      <p>Comparing the two versions shows whether it learns better when it can look up every step of its failed tries.</p>
+      <div class="fields">
+        <label class="field">Task <select id="r-task"></select></label>
+        <label class="field">Model <select id="r-model"></select></label>
+        <label class="field">What it sees of a failed try <select id="r-versions"><option value="plain,record">compare both</option><option value="plain">only the end result</option><option value="record">every step</option></select></label>
+        <label class="field">Practices per version <input id="r-repeats" type="number" min="1" max="10" value="3"></label>
+        <label class="field">New layouts for each program <input id="r-checks" type="number" min="1" max="200" value="50"></label>
+        <label class="field">Most a practice may cost (US$) <input id="r-learn" type="number" min="0.5" max="100" step="any" value="4"></label>
+        <label class="field">Practice time (minutes) <input id="r-minutes" type="number" min="1" max="240" value="60"></label>
+        <label class="field">Seed of the new layouts <input id="r-seed" type="number" min="100" max="1000000" value="301" title="100 or higher: lower seeds are for practice"></label>
+        <label class="field">Limit for everything (US$) <input id="r-cost" type="number" min="0.5" max="1000" step="any" value="24"></label>
+      </div>
+      <p class="muted">With a subscription this uses up your plan's limits instead of dollars. Only the practice costs something.</p>
+      <p id="r-error" class="error" role="alert"></p>
+      <button class="primary" id="r-run">Start</button>
+    </section>
+
+    <section id="repeats-result" class="card" hidden>
+      <h2 id="rr-name"></h2>
+      <p id="rr-about" class="muted"></p>
+      <p id="rr-note" role="status"></p>
+      <div class="row" id="rr-actions"></div>
+      <div id="rr-live" class="live"></div>
+      <div class="scroll"><table id="rr-table" class="compare"></table></div>
+      <h3>Each practice</h3>
+      <div class="scroll"><table id="rr-sessions" class="compare"></table></div>
+      <h3>What they wrote</h3>
+      <div id="rr-skills"></div>
     </section>
 
     <section id="bench-form" class="card" hidden>

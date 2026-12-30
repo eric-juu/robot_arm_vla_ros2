@@ -11,9 +11,10 @@ from k1_agent.lab import trials as tr
 from k1_agent.evals.evaluate import skills_hash
 from k1_agent.lab import coordinator as co
 from k1_agent.lab import learning as ln
+from k1_agent.lab import repeats as rp
 from k1_agent.lab.failures import failures
 from k1_agent.lab.runner import MAX_ROUNDS, Busy, Lab
-from k1_agent.lab.store import Store
+from k1_agent.lab.store import PARENTS, Store
 from k1_agent.sim import sophia
 from k1_agent.sim.physics import ARM, WRIST
 from k1_agent.sim.server import LocalOnly, check_port, free_port
@@ -72,6 +73,11 @@ class LabServer:
         self._check_ready(spec["models"])
         return {"id": self.lab.run_learning(spec)}
 
+    def start_repeats(self, data: dict) -> dict:
+        spec = rp.check(data.get("repeats"))
+        self._check_ready([spec["model"]])
+        return {"id": self.lab.run_repeats(spec)}
+
     def start_job(self, data: dict) -> dict:
         spec = co.check(data.get("job"))
         self._check_ready([spec["model"], spec["teacher"]])
@@ -120,7 +126,7 @@ class LabServer:
                     "suite_runs": store.suite_runs(), "targets": tr.SCENES, "limits": tr.VARY,
                     "prompts": tr.PROMPTS, "max_trials": tr.MAX_TRIALS, "max_ai_trials": tr.MAX_AI_TRIALS,
                     "max_tasks": tr.MAX_TASKS, "faults": sophia.FAULTS, "max_rounds": MAX_ROUNDS,
-                    "learnings": store.learnings(), "learn_tasks": ln.TASKS,
+                    "learnings": store.learnings(), "learn_tasks": ln.TASKS, "repeats": store.all_repeats(),
                     "jobs": store.jobs(), "learned": store.learned(),
                     "job_tasks": {k: {**ln.TASKS[k], "faults": faults, "prompt": tr.standard_prompt(ln.TASKS[k]["scene"], ln.TASKS[k]["target"])}
                                   for k, faults in co.TASKS.items()},
@@ -140,6 +146,10 @@ class LabServer:
         @app.get("/api/learning/{key}")
         def learning(key: str):
             return answer(lambda: store.learning_result(key))
+
+        @app.get("/api/repeats/{key}")
+        def repeats(key: str):
+            return answer(lambda: store.repeats_result(key))
 
         @app.get("/api/job/{key}")
         def job(key: str):
@@ -182,7 +192,7 @@ class LabServer:
             if lab.busy() and lab.now.get("run") == d.get("id"):
                 raise Busy("stop it first")
             about = store.run(d.get("id"))
-            if about.get("suite") or about.get("learning") or about.get("job"):
+            if any(about.get(k) for k in PARENTS):
                 raise tr.ExperimentError("this run is part of something bigger, such as a suite's run; delete that instead")
             store.delete_run(d.get("id"))
 
@@ -195,6 +205,11 @@ class LabServer:
             if lab.busy() and lab.now.get("learning") == d.get("id"):
                 raise Busy("stop it first")
             store.delete_learning(d.get("id"))
+
+        def delete_repeats(d):
+            if lab.busy() and lab.now.get("repeats") == d.get("id"):
+                raise Busy("stop it first")
+            store.delete_repeats(d.get("id"))
 
         def delete_job(d):
             if lab.busy() and lab.now.get("job") == d.get("id"):
@@ -212,6 +227,9 @@ class LabServer:
             "run-learning": self.start_learning,
             "resume-learning": lambda d: lab.resume_learning(d.get("id"), d.get("max_cost_usd")),
             "delete-learning": delete_learning,
+            "run-repeats": self.start_repeats,
+            "resume-repeats": lambda d: lab.resume_repeats(d.get("id"), d.get("max_cost_usd")),
+            "delete-repeats": delete_repeats,
             "run-job": self.start_job,
             "resume-job": lambda d: lab.resume_job(d.get("id"), d.get("max_cost_usd"), d.get("repaired") is True),
             "delete-job": delete_job,

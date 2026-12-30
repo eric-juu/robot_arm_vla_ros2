@@ -83,8 +83,8 @@ class PracticeDesk:
 class Practice:
     """The tools' side of the desk."""
 
-    def __init__(self, url: str, token: str):
-        self.url, self.token = url, token
+    def __init__(self, url: str, token: str, record: bool = False):
+        self.url, self.token, self.record = url, token, record       # record: the AI may look up every step of its tries
 
     def _ask(self, what: str) -> dict:
         request = urllib.request.Request(f"{self.url}/{what}", b"{}", {"X-Token": self.token})
