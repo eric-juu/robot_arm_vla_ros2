@@ -198,6 +198,7 @@ class ArmToolbox(Toolbox):
         self.profile = profile
         self.program_timeout = program_timeout
         self._console: bool | None = None       # not asked yet
+        self._loader: bool | None = None        # not asked yet
         self.practice = practice                # lab.practice.Practice, only while an AI learns a task in the simulator
 
     # ---- session ----
@@ -223,6 +224,16 @@ class ArmToolbox(Toolbox):
             except (AttributeError, K1Error):       # a stand-in client, or a server without one
                 return False
         return self._console
+
+    @property
+    def has_loader(self) -> bool:
+        """Is there a dev board whose program can be loaded again?"""
+        if self._loader is None:
+            try:
+                self._loader = self.prims.client.program() is not None
+            except (AttributeError, K1Error):       # a stand-in client, or a server without one
+                return False
+        return self._loader
 
     @property
     def can_enable(self) -> bool:
@@ -292,6 +303,13 @@ class ArmToolbox(Toolbox):
         """The last lines the dev board printed on its serial ports (soc: the chip, fpga: the FPGA), oldest first, each
         with the board's time in seconds. A silent port proves nothing: the chip may be off, or a cable loose."""
         return self.prims.read_console(lines)
+
+    @tool(program=True, needs="has_loader")
+    def reload_program(self) -> dict:
+        """Load the dev board's program into the chip again with the debugger, and start it. After RST this chip waits
+        for that. It fails with not_loaded if the debugger can't stop the chip. Success only means that it was loaded:
+        read the console to see whether the program runs."""
+        return self.prims.reload_program()
 
     @tool(program=True)
     def list_poses(self) -> dict:

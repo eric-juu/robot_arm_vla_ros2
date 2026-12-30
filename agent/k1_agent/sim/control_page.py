@@ -12,7 +12,7 @@ from k1_agent.client import K1Client
 from k1_agent.service import AgentService
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "control")
-SCENES = {"tabletop": "Blocks", "sophia": "Sophia Lake board", "empty": "Empty table"}
+SCENES = {"tabletop": "Blocks", "sophia": "Sophia Lake board", "frozen-chip": "Frozen chip", "empty": "Empty table"}
 
 
 class Ai:
@@ -26,6 +26,7 @@ class Ai:
         self.service = None
         self.choices: dict = {}
         self.note = "checking which AIs are signed in…"
+        self.watchdog = False                   # k1_agent.rescue has the arm instead of an AI
         self.turn = threading.Lock()            # an AI's task or a scene change, not both
 
     def refresh(self):
@@ -125,7 +126,28 @@ def add_control(sim, config: dict) -> Ai:
     @app.get("/control-state")
     def state(request: Request):
         guard(request)
-        return {"scene": sim._loaded, "scenes": SCENES, "ai": ai.note}
+        return {"scene": sim._loaded, "scenes": SCENES, "ai": ai.note,
+                "experiment": sim.experiment(), "watchdog": ai.watchdog}
+
+    def begin() -> JSONResponse:
+        experiment = sim.experiment()
+        if experiment is None:
+            return JSONResponse({"error": "this scene has no experiment"}, status_code=400)
+        if experiment["phase"] == "ready":              # an AI may already be waiting for it
+            sim.start_experiment()
+        elif not ai.turn.acquire(blocking=False):
+            return JSONResponse({"error": "an AI is working; stop it first"}, status_code=400)
+        else:
+            try:
+                sim.start_experiment()
+            finally:
+                ai.turn.release()
+        return JSONResponse({"ok": True})
+
+    @app.post("/control-start")
+    async def start(request: Request):
+        guard(request)
+        return await run_in_threadpool(begin)
 
     @app.post("/control-scene")
     async def scene(request: Request):

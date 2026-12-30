@@ -1,2 +1,14 @@
 .scene-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; max-width: 1400px; margin: 0 auto; padding: 12px 16px 0; }
 .scene-bar select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+.experiment { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; width: calc(100% - 32px); max-width: 1368px; margin: 12px auto 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.experiment[hidden] { display: none; }
+.experiment > div { flex: 1 1 300px; }
+.experiment ol { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.experiment li { padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
+.experiment li.done { color: var(--text); }
+.experiment li.now { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.experiment p { margin: 8px 0 0; }
+.experiment[data-phase="rescued"] { border-color: var(--ok); }
+.experiment[data-phase="rescued"] p { color: var(--ok); font-weight: 600; }
+.experiment[data-phase="failed"] { border-color: var(--danger); }
+.experiment[data-phase="failed"] p { color: var(--danger); font-weight: 600; }

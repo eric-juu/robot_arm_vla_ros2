@@ -13,6 +13,7 @@ from k1_agent.sim import sophia  # noqa: E402
 from k1_agent.client import K1Client  # noqa: E402
 from k1_agent.sim.physics import PhysicsSim, aim, build_model  # noqa: E402
 from k1_agent.primitives import Primitives  # noqa: E402
+from k1_agent.tools import ArmToolbox  # noqa: E402
 from k1_agent.sim.scene import SCENES  # noqa: E402
 
 
@@ -125,3 +126,57 @@ def test_faults_the_board_can_have():
     assert after(3)[0] == "boot: chip started" and after(3, "dead_chip") == after(3, "unplugged") == after(3, "broken_rst") == []
     assert after(3, "frozen", press=()) == [] and after(3, "frozen")[0] == "boot: chip started"
     assert after(9, "restarts").count("boot: chip started") > 1
+
+
+def test_a_hanging_chip_needs_rst_and_then_its_program():
+    board, data = sophia.SophiaLake(build_model(SCENES["frozen-chip"]), sophia.HANGS), mujoco.MjData(build_model(SCENES["empty"]))
+
+    def run(seconds):
+        """What the chip prints in the next `seconds`."""
+        last = max([n for n, _, _ in board.serial["soc"]], default=0)
+        end = data.time + seconds
+        while data.time < end:
+            data.time += 0.1
+            board.step(data)
+        return [text for _, _, text in board.read_serial("soc", last)]
+
+    def phase():
+        return board.experiment(data.time)["phase"]
+
+    assert run(5) == [] and phase() == "ready"                                  # it waits for the Start button
+    board.start(data.time)
+    assert run(5)[0] == "boot: chip started" and phase() == "running"
+    said = run(30)
+    assert phase() == "frozen"
+    assert said[-2:] == [f"alive {sophia.HANG_AFTER}", "reading memory over SerialTL"]
+    assert board.status()["chip"] == "hangs" and "soc_a green" in board.status()["lit"]         # the lights don't show it
+    assert "reset" in board.load_program(data.time) and run(3) == []            # the debugger can't help
+    assert phase() == "press"
+    board._pressed("rst", data.time)
+    assert phase() == "load"
+    assert run(5) == [] and board.status()["chip"] == "not running" and "soc_a green" not in board.status()["lit"]
+    assert board.load_program(data.time) is None
+    said = run(40)
+    assert said[:2] == ["boot: chip started", "alive 1"] and len(said) > 35     # and it doesn't hang again
+    took = board.experiment(data.time)["frozen_for"]
+    assert phase() == "rescued" and run(5) and board.experiment(data.time)["frozen_for"] == took    # the clock stopped
+    board.give_up("too late", data.time)
+    assert phase() == "rescued"
+    board.reset()
+    data.time = 0
+    board.start(data.time)
+    assert run(5) and phase() == "running"
+    board._pressed("rst", data.time)
+    assert phase() == "spoiled"
+    board.reset()
+    data.time = 0
+    board.start(data.time)
+    assert run(30)[-1] == "reading memory over SerialTL"                        # until the scene is reset
+    with pytest.raises(ValueError):
+        sophia.SophiaLake(build_model(SCENES["sophia"]), "tetris")
+
+
+def test_the_usual_board_has_nothing_to_load(arm):
+    sim, prims = arm
+    assert prims.client.program() is None and prims.reload_program()["error"] == "unavailable"
+    assert "reload_program" not in ArmToolbox(prims).available()

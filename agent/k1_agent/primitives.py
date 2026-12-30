@@ -227,6 +227,17 @@ class Primitives:
             return fail("unavailable", "there is no console here")
         return {"ok": True, "lines": found}
 
+    @primitive()
+    def reload_program(self) -> dict:
+        """Load the dev board's program again and start it. It changes the board, so it needs allow_motion too."""
+        self.client.check_stopped()
+        if not self.allow_motion:
+            return fail("safety_interlock", "changing the board is disabled for this run; restart it with --allow-motion")
+        answer = self.client.program(load=True)
+        if answer is None:
+            return fail("unavailable", "no program can be loaded here")
+        return {"ok": True, "message": answer["message"]} if answer["ok"] else fail("not_loaded", answer["message"])
+
     @primitive(frame=True, motion=True)
     def move_joints(self, positions, timeout: float | None = None) -> dict:
         """Move to absolute joint angles (rad). `positions` is 6 numbers or {joint: angle} for some joints."""

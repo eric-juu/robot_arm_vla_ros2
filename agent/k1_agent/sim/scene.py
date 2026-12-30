@@ -108,6 +108,11 @@ SCENES = {
         {"name": "board", "kind": "sophia", "xyz": [0.28, 0.0, 0.0]},
         {"name": "stylus", "kind": "stylus", "xyz": [0.0, 0.0, 0.0]},
     ],
+    # the same, but the chip's program hangs after 20 seconds, and only RST and loading it again help (sophia.HANGS)
+    "frozen-chip": [
+        {"name": "board", "kind": "sophia", "xyz": [0.28, 0.0, 0.0], "program": "hangs"},
+        {"name": "stylus", "kind": "stylus", "xyz": [0.0, 0.0, 0.0]},
+    ],
 }
 
 

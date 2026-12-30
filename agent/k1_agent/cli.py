@@ -85,7 +85,7 @@ def default_physics(scene: str) -> str:
     """Real physics when MuJoCo is installed, except for the one scene only the simple simulator has."""
     from importlib.util import find_spec
 
-    return "simple" if scene == "bench" or (scene != "sophia" and find_spec("mujoco") is None) else "mujoco"
+    return "simple" if scene == "bench" or (scene not in ("sophia", "frozen-chip") and find_spec("mujoco") is None) else "mujoco"
 
 
 def cmd_sim(config, args):
@@ -94,8 +94,10 @@ def cmd_sim(config, args):
         from k1_agent.sim.server import PHOTO_POSES, SimServer
         kind, poses = SimServer, PHOTO_POSES
         physics = args.physics or default_physics(args.scene)
-        if physics == "simple" and args.scene == "sophia":
-            raise ValueError("the sophia scene needs --physics mujoco")
+        if physics == "simple" and args.scene in ("sophia", "frozen-chip"):
+            raise ValueError(f"the {args.scene} scene needs --physics mujoco")
+        if args.rescue and args.scene != "frozen-chip":
+            raise ValueError("--rescue needs the frozen-chip scene")
         if physics == "mujoco":
             from k1_agent.sim.physics import PhysicsSim
             kind, poses = PhysicsSim, None                  # it knows the poses for its scene
@@ -113,7 +115,15 @@ def cmd_sim(config, args):
         sim.start_pose = sim.poses.get("overview")["joints"]
         sim.reset(sim.start_pose)
         print(f"Simulated arm ({args.scene}): {sim.url}   token: {sim.token}   Ctrl+C to stop", flush=True)
-        if control is not None:
+        if args.rescue:         # instead of an AI: only one of them can have the arm
+            from k1_agent.rescue import attend
+            control.watchdog = True
+            control.note = "the watchdog has the arm (--rescue)"
+            with K1Client(sim.url, sim.token) as client:
+                print("Open the page and press Start", flush=True)
+                attend(sim, make_prims(config, argparse.Namespace(allow_motion=True, allow_enable=False, max_steps=None), client),
+                       log=lambda text: print(text, flush=True))
+        elif control is not None:
             threading.Thread(target=control.refresh, daemon=True).start()       # asks who is signed in; takes a while
         while True:
             time.sleep(1)
@@ -621,7 +631,9 @@ def main(argv=None):
     add_safety_args(p)
 
     p = sub.add_parser("sim", help="a simulated arm to drive in the browser (no arm, no ROS)")
-    p.add_argument("scene", nargs="?", default="tabletop", help="tabletop (default), bench, sophia (our dev board) or empty")
+    p.add_argument("scene", nargs="?", default="tabletop", help="tabletop (default), bench, sophia (our dev board), "
+                                                                 "frozen-chip (the same, with a chip that hangs) or empty")
+    p.add_argument("--rescue", action="store_true", help="frozen-chip: a watchdog without AI presses RST and loads the program again")
     p.add_argument("--physics", choices=["simple", "mujoco"],
                    help="mujoco: gravity, motors and friction, and a view of the whole arm (needs .[physics]); "
                         "the default if it is installed, except for bench")

@@ -246,6 +246,21 @@ class K1Client:
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise K1Error(f"console failed: {e}") from e
 
+    def program(self, load: bool = False) -> dict | None:
+        """Load the dev board's program again and start it: {ok, message}. Without `load`, only ask whether that is
+        possible. None when this server can't."""
+        req = urllib.request.Request(f"{self.http_url}/program", method="POST" if load else "GET",
+                                     headers={"Authorization": f"Bearer {self.token}"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise K1Error(f"loading failed: HTTP {e.code}") from e
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise K1Error(f"loading failed: {e}") from e
+
     def snapshot(self) -> bytes | None:
         """Latest camera frame as JPEG, or None when the camera has no frame."""
         req = urllib.request.Request(self.http_url + "/snapshot.jpg",

@@ -238,7 +238,8 @@ class World:
         self.objects = objects
         self.model = model = build_model(objects, wrist)
         self.data = mujoco.MjData(model)
-        self.board = sophia.SophiaLake(model) if any(o["kind"] == "sophia" for o in objects) else None
+        board = next((o for o in objects if o["kind"] == "sophia"), None)
+        self.board = sophia.SophiaLake(model, board.get("program")) if board else None
         self.holds_stylus = any(o["kind"] == "stylus" for o in objects)
         # where the fingers stop: on the stylus, if there is one
         self._closed = STYLUS_RADIUS - sc.FINGER_BASE[1] if self.holds_stylus else -FINGER_TRAVEL_M
@@ -357,6 +358,7 @@ class PhysicsSim(SimServer):
         self._image_ready = threading.Condition()
         self._render_error: Exception | None = None
         self._reset_lock = threading.Lock()
+        self.resets = 0                         # so that a program can tell that the scene started over
         self._resetting = False                 # the arm holds still and ignores the controller
         self._script = None                     # a recorded sequence that drives the arm instead (see play)
         self._load(scene)
@@ -413,6 +415,7 @@ class PhysicsSim(SimServer):
             self._load(scene)
         with self._reset_lock:
             with self._lock:
+                self.resets += 1
                 self._resetting = True          # or a move that was under way would pull the arm back
                 self.world.change(change or {})
                 self.world.place(list(joints if joints is not None else [0.0] * 6), gripper)
@@ -492,6 +495,29 @@ class PhysicsSim(SimServer):
         """What the Sophia Lake printed on a serial port since line number `after` (see sophia.SophiaLake.read_serial)."""
         with self._lock:
             return self.board.read_serial(port, after) if self.board is not None else []
+
+    def load_program(self) -> str | None:
+        """Load the chip's program again, as a debugger would (see sophia.SophiaLake.load_program)."""
+        with self._lock:
+            return self.board.load_program(self.data.time) if self.board is not None else "there is no board here"
+
+    def experiment(self) -> dict | None:
+        """How far the frozen-chip experiment is (see sophia.SophiaLake.experiment); None in other scenes."""
+        with self._lock:
+            return self.board.experiment(self.data.time) if self.board is not None else None
+
+    def start_experiment(self):
+        """Start the frozen-chip experiment, from the beginning if it already ran."""
+        if self.experiment()["phase"] != "ready":
+            self.reset(self.start_pose)
+            self.controller.set_gripper(1.0)
+        with self._lock:
+            self.board.start(self.data.time)
+
+    def give_up(self, why: str):
+        with self._lock:
+            if self.board is not None:
+                self.board.give_up(why, self.data.time)
 
     def _unsupported(self, *args, **kwargs):
         raise NotImplementedError("this fault only exists in the simple simulator (k1_agent.sim.server)")
@@ -574,6 +600,7 @@ setInterval(async () => {
   const pressed = Object.entries(b.presses).filter(([, n]) => n).map(([k, n]) => `${k} x${n}`);
   document.getElementById('sim-board').textContent = `chip: ${b.chip}\\nLEDs on: ${b.lit.join(', ') || 'none'}\\n` +
     `pressed: ${pressed.join(', ') || 'nothing yet'}\\nbumped into other parts: ${b.bumps}\\n` +
+    `chip's console: ${b.console.join(' | ') || 'nothing'}\\n` +
     b.log.map(([t, what]) => `${t.toFixed(1)} s  ${what}`).join('\\n');
 }, 500);
 </script>""")
@@ -590,6 +617,23 @@ setInterval(async () => {
                 raise HTTPException(status_code=404, detail="there is no board here")
             found = sorted((number, at, port, text) for port in ("soc", "fpga") for number, at, text in self.read_serial(port))
             return {"lines": [{"port": port, "time": at, "text": text} for _, at, port, text in found[-max(1, lines):]]}
+
+        def signed_in(authorization: str):
+            if not secrets.compare_digest(authorization, f"Bearer {self.token}"):
+                raise HTTPException(status_code=401)
+            if self.board is None or self.board.program is None:
+                raise HTTPException(status_code=404, detail="no program can be loaded here")
+
+        @self.app.get("/program")
+        def loader(authorization: str = Header("")):
+            signed_in(authorization)
+            return {"ok": True}
+
+        @self.app.post("/program")
+        def load(authorization: str = Header("")):
+            signed_in(authorization)
+            problem = self.load_program()
+            return {"ok": problem is None, "message": problem or "loaded and started"}
 
     def _add_arm_view(self):
         from fastapi.responses import StreamingResponse

@@ -32,7 +32,7 @@ k1-agent sim                # needs .[all,sim,physics]
 
 Open the printed link and sign in with `sim`. It is the real control page driving a simulated arm:
 
-- **Scene** switches between the blocks, our Sophia Lake board and an empty table.
+- **Scene** switches between the blocks, our Sophia Lake board, the same board with a [chip that hangs](#the-frozen-chip), and an empty table.
 - **Agent** takes a task in plain words for any AI that is signed in on this computer (`k1-agent login` for Claude Code, `codex login` for Codex, `agy login` for Antigravity, or an API key in the environment). The models offered are `lab_models` in `config.yaml`.
 
 To compare models or repeat a task many times, use [the Lab](#the-lab-comparing-models).
@@ -46,6 +46,18 @@ Its wrist camera, fingers and grip are matched to a photo from the real arm (`PH
 The simulator uses MuJoCo physics: motors with limited strength that sag under load, gravity, and blocks held only by friction. The page also shows the whole arm. Which numbers are measured and which are guesses is at the top of `k1_agent/sim/physics.py`. `k1-agent sim --physics simple` is the simulator `k1-agent eval` uses, without gravity or the additions above; `k1-agent sim bench` (an invented dev board) only exists there.
 
 `k1-agent sim sophia` starts with our dev board on the table (a [Sophia Lake](https://github.com/ucb-bar/Sophia-Lake) with an Albatross card) and a stylus in the gripper, because the fingers are too wide for its buttons. To press one, use the poses in order: `above_rst`, `near_rst`, `press_rst`, `near_rst`, `above_rst`. A panel on the page says what was pressed and which LEDs are on. What the LEDs mean is a guess; see the top of `k1_agent/sim/sophia.py`.
+
+### The frozen chip
+
+```bash
+k1-agent sim frozen-chip --rescue
+```
+
+Open the page and press **Start**; a line at the top shows each step and says when it is over (**Rescued in 12 s**).
+
+It is the same board, but its chip counts (`alive 1`, `alive 2`...) and hangs after 20 seconds. A watchdog without AI reads the console, notices the silence, tries the debugger, presses RST with the arm, loads the program again, and checks that the chip counts. **Run again** starts it over. To let an AI do it, leave out `--rescue` and give it a task on the page, for example "The chip on the dev board may have stopped. Find out, and get it running again". It has two tools for that: `read_console` and `reload_program`.
+
+The hang copies a real fault of the chip (a memory read over SerialTL that never finishes), and the program has to be loaded again after RST because the card connects neither its flash nor its boot-select pin. That the debugger can't end the hang is a guess, until somebody tries it on the real board. The code: `k1_agent/rescue.py` (the watchdog) and `k1_agent/sim/sophia.py` (the chip).
 
 ### The public showcase
 

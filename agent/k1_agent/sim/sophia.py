@@ -25,6 +25,16 @@ software could print, which is a guess until there is some (CONSOLE):
     [   10.02] alive 12                     every second, so that a silent port can be told from a quiet one
 
 FAULTS are what an experiment can give the board, to see whether a check notices.
+
+The "frozen-chip" scene gives the board the program HANGS, for the demo in which the arm rescues the chip (k1_agent.rescue).
+It is closer to the real chip, which has nothing to start from by itself: the card connects neither its flash nor its
+boot-select pin. So after RST the chip is silent until a debugger loads a program again (load_program):
+
+    nothing happens until start(): the page has a button for it, so that nobody misses the beginning
+    the program counts (alive 1, alive 2...), then reads memory over SerialTL. On the real chip such a read never
+    finishes (a wire is missing in its package), so the core waits forever. The LEDs stay as they were
+    load_program() fails while the core hangs. That is a guess: nobody has tried it on the real chip yet
+    after RST it works, and loads a program without that read, which keeps counting
 """
 import collections
 import math
@@ -74,6 +84,8 @@ FAULTS = {
     "unplugged": "nothing arrives from either serial port",
     **{f"broken_{name}": f"the board doesn't notice {name}" for name in BUTTONS},
 }
+HANGS = "hangs"                     # the only program there is, for a board's `program` in a scene
+HANG_AFTER = 20                     # "alive" lines before it hangs
 SCREWS = [(4.0, 4.0), (4.0, 51.0), (96.0, 4.0), (96.0, 51.0)]
 
 
@@ -139,8 +151,11 @@ def add_to(spec: mujoco.MjSpec, obj: dict, **contact):
 class SophiaLake:
     """What the board does: watches the buttons and drives the LEDs of a model that `add_to` built."""
 
-    def __init__(self, model: mujoco.MjModel):
+    def __init__(self, model: mujoco.MjModel, program: str | None = None):
+        if program not in (None, HANGS):
+            raise ValueError(f"the board has no program {program!r}, only {HANGS!r}")
         self.model = model
+        self.program = program          # None: the chip starts by itself after RST, and nothing can be loaded
         self._plungers = {model.geom(f"sophia/{name}").id: name for name in BUTTONS}
         self._parts = {i: model.geom(i).name.split("/")[1] for i in range(model.ngeom)
                        if model.geom(i).name.startswith("sophia/") and not model.geom(i).name.endswith("/housing")
@@ -170,7 +185,38 @@ class SophiaLake:
         self.lit = {("fpga_b", "red")} | ({("soc_a", "green")} if self.frozen else set())
         if "restarts" in self.faults:
             self._later = [(1.0, self._booted)]
+        self._will_hang = self.program == HANGS
+        self.waiting = self.program is not None         # for start()
+        self._steps: dict[str, float] = {}              # what has happened in the frozen-chip experiment, and when
+        self._why = ""                  # it failed
         self._show()
+
+    def start(self, now: float):
+        """Begin the frozen-chip experiment: the program was just loaded, and runs."""
+        if self.waiting:
+            self.waiting = False
+            self._later = sorted([*self._later, (now + 0.5, self._booted)], key=lambda item: item[0])
+
+    def _step_done(self, name: str, now: float):
+        if not self._steps.keys() & {"rescued", "failed", "spoiled"}:           # after the end nothing changes
+            self._steps[name] = now
+
+    def give_up(self, why: str, now: float):
+        """Whoever was to rescue the chip can't."""
+        self._why = self._why or why
+        self._step_done("failed", now)
+
+    def experiment(self, now: float) -> dict | None:
+        """How far the frozen-chip experiment is, for the page. `phase` is what is going on, `done` what has happened."""
+        if self.program is None:
+            return None
+        done = self._steps
+        phase = "ready" if self.waiting else next(
+            (phase for step, phase in (("rescued", "rescued"), ("failed", "failed"), ("spoiled", "spoiled"), ("loaded", "load"),
+                                       ("rst", "load"), ("debugger", "press"), ("froze", "frozen")) if step in done), "running")
+        end = next((done[step] for step in ("rescued", "failed") if step in done), now)
+        return {"phase": phase, "done": list(done), "why": self._why, "freezes_in": max(HANG_AFTER - self._beats["soc"], 0),
+                "frozen_for": round(end - done["froze"], 1) if "froze" in done else None}
 
     def _print(self, port: str, now: float, text: str):
         if "unplugged" not in self.faults:
@@ -228,6 +274,13 @@ class SophiaLake:
                 if on:
                     self._beats[port] += 1
                     self._print(port, data.time, f"alive {self._beats[port]}")
+                    if port == "soc" and self._will_hang and self._beats[port] == HANG_AFTER:
+                        self._print(port, data.time, "reading memory over SerialTL")
+                        self._note(data.time, "chip hangs: the read never finishes")
+                        self.frozen = True
+                        self._step_done("froze", data.time)
+                    if port == "soc" and "loaded" in self._steps and self._beats[port] == 2:
+                        self._step_done("rescued", data.time)
         while self._later and self._later[0][0] <= data.time:
             self._later.pop(0)[1](data.time)
             self._show()
@@ -243,7 +296,13 @@ class SophiaLake:
             self.running = self.frozen = False
             self._drop("soc")
             later = [item for item in self._later if item[1] == self._fpga_ready]
-            if "dead_chip" not in self.faults:
+            if self.program:
+                self._note(now, "chip waits for a program")
+                if not self.waiting:
+                    self._step_done("rst" if "froze" in self._steps else "spoiled", now)
+                    if "rescued" not in self._steps:
+                        self._steps.pop("loaded", None)         # a second try
+            elif "dead_chip" not in self.faults:
                 later += [(now + 0.5, self._all_on), (now + 1.0, self._booted)]
             self._later = sorted(later, key=lambda item: item[0])
         elif name == "fpga_rst":
@@ -260,6 +319,25 @@ class SophiaLake:
             if "freezes" in self.faults and sum(self._heard[b] for b in led) == 2:
                 self.frozen = True
         self._show()
+
+    def load_program(self, now: float) -> str | None:
+        """A debugger loads the program without the bad read and starts it. Returns why that failed, or None."""
+        if self.program is None:
+            return "no program can be loaded on this board"
+        if self.waiting:
+            return "the experiment has not started"
+        if self.frozen:
+            self._note(now, "loading failed: the core hangs")
+            self._step_done("debugger", now)
+            return "the debugger can't stop the core: it is still waiting for a read. Only a reset ends that"
+        self._note(now, "program loaded")
+        self._step_done("loaded" if "froze" in self._steps else "spoiled", now)
+        self._will_hang = self.running = False
+        self._drop("soc")
+        self._later = sorted([*(item for item in self._later if item[1] == self._fpga_ready), (now + 0.5, self._booted)],
+                             key=lambda item: item[0])
+        self._show()
+        return None
 
     def _hear(self, port: str, name: str, now: float):
         self._heard[name] += 1
@@ -290,4 +368,5 @@ class SophiaLake:
     def status(self) -> dict:
         return {"presses": dict(self.presses), "peak_force": {k: round(v, 1) for k, v in self.peak_force.items()},
                 "bumps": self.bumps, "lit": sorted(f"{led} {color}" for led, color in self.lit),
-                "chip": "running" if self.running else "not running", "log": self.log[-6:]}
+                "chip": "hangs" if self.frozen and self.program else "running" if self.running else "not running",
+                "console": [text for _, _, text in list(self.serial["soc"])[-4:]], "log": self.log[-6:]}
