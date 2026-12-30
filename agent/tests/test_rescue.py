@@ -35,7 +35,7 @@ def test_the_arm_rescues_the_chip(monkeypatch):
         assert rescue.watch(prims, said.append, rescues=1) == [True]
         status = sim.board_status()
         assert status["chip"] == "running" and {k: n for k, n in status["presses"].items() if n} == {"rst": 1}
-        assert status["bumps"] == 0 and any("can't stop the core" in line for line in said)
+        assert status["bumps"] == 0 and any("could not halt" in line for line in said)
         with K1Client(sim.url, sim.token, role="human") as person:
             person.request({"type": "stop"})
             with pytest.raises(StoppedByOperator):                                  # also while it only watches

@@ -150,7 +150,7 @@ def test_a_hanging_chip_needs_rst_and_then_its_program():
     assert phase() == "frozen"
     assert said[-2:] == [f"alive {sophia.HANG_AFTER}", "reading memory over SerialTL"]
     assert board.status()["chip"] == "hangs" and "soc_a green" in board.status()["lit"]         # the lights don't show it
-    assert "reset" in board.load_program(data.time) and run(3) == []            # the debugger can't help
+    assert "halt" in board.load_program(data.time) and run(3) == []            # the debugger can't help
     assert phase() == "press"
     board._pressed("rst", data.time)
     assert phase() == "load"

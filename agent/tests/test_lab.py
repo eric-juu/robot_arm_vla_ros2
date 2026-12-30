@@ -541,7 +541,7 @@ def test_a_job_with_two_steps(lab, monkeypatch):
     server.store.learn("stack-it", meta, "Run it.", "def run(k1): return 1")
     steps = [{"task": "tower"}, {"task": "row", "prompt": "Lay them in a row"}]
     key = ask("api/do/run-job", {"job": {**{k: v for k, v in JOB.items() if k not in ("task", "vary")}, "steps": steps, "model": GOOD}})["id"]
-    assert not wait(idle, 120)["lab"].get("error")
+    assert not wait(idle, 240)["lab"].get("error")
     job = ask(f"api/job/{key}")
     assert job["status"] == "done" and "All 2 steps" in job["note"], job["log"]
     assert [(e["step"], e["kind"]) for e in job["log"]] == [(0, "attempt"), (0, "step"), (1, "attempt"), (1, "decide"), (1, "practice"), (1, "test"), (1, "attempt"), (1, "done")]

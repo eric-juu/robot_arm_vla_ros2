@@ -156,4 +156,5 @@ def test_the_skill_presses_a_button_of_a_moved_board_and_checks_the_lights():
             assert (said["ok"], said["button"], said["press"]) == (True, name, press), said
         with sim._lock:
             assert {k: n for k, n in sim.world.board.presses.items() if n} == {"rst": 1, "sw1": 1}
+            assert sim.world.board.bumps == 0                                   # also not on the way up
     assert (said["moved_x_mm"], said["moved_y_mm"]) == pytest.approx((12, -8), abs=0.6)

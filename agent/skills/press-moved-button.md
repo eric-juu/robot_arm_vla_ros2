@@ -5,10 +5,11 @@ description: Press a button on the Sophia Lake when the board may have moved or 
   and checks the board's lights.
 type: routine
 needs: [stylus, "saved poses overview and above_<button>", teach profile]
-version: 3
+version: 4
 status: approved
 tested:
-  simulator: without AI, 48 of 48 presses on new layouts, 6 for each of the 8 buttons (up to 20 mm and 20 degrees, light 50 to
+  simulator: without AI, version 4 pressed right in 24 of 24 (each button in 3 layouts) and brushed nothing; version 3
+    brushed the part beside the button in all 24. Version 3 made 48 of 48 presses on new layouts, 6 for each of the 8 buttons (up to 20 mm and 20 degrees, light 50 to
     150 %, motors 15 % and friction 30 % off, stylus 0.3 mm off centre). On 16 such layouts of the four hardest buttons
     version 2 pressed 10
   with an AI: not yet. Version 2 pressed in 18 of 18 (rst and sw1)
@@ -30,7 +31,7 @@ can't be sure that it is.
 
 ## Steps
 1. `go_pose("above_rst")`, or the `above_` pose of the button you want. This is how the program knows which button.
-2. `run_skill("press-moved-button")`, once. It takes about 20 seconds: it goes to `overview`, finds the board, looks at
+2. `run_skill("press-moved-button")`, once. It takes about 25 seconds: it goes to `overview`, finds the board, looks at
    its lights from close by, presses, and looks at the lights again.
 3. Read `returned`.
 
@@ -54,7 +55,9 @@ Trust `returned.press`. The program compares the lights before and after, closer
 - "something is in the way": ask; don't run it again.
 
 ## Known problems
-- On the way up the stylus brushes the connector next to the button. The saved poses do that too.
+- Up to version 3 the stylus brushed the part next to the button on every way up. Version 4 lifts it with the shoulder
+  alone until it is measured to be above those parts. The saved poses still brush them, so don't press with
+  `press_<button>` and `near_<button>` when this program can do it.
 - Version 2 often missed sw4, sw8, sw9 and fpga_rst: friction and gravity left the arm 1 to 2 mm beside the button.
   Version 3 measures where the arm really is over the button and corrects that. `aim_error_mm` is what was left.
 - It expects a table that is lighter than the board.

@@ -306,9 +306,8 @@ class ArmToolbox(Toolbox):
 
     @tool(program=True, needs="has_loader")
     def reload_program(self) -> dict:
-        """Load the dev board's program into the chip again with the debugger, and start it. After RST this chip waits
-        for that. It fails with not_loaded if the debugger can't stop the chip. Success only means that it was loaded:
-        read the console to see whether the program runs."""
+        """Load the dev board's program into the chip again with the debugger, and start it. Success only means that it
+        was loaded: read the console to see whether the program runs."""
         return self.prims.reload_program()
 
     @tool(program=True)

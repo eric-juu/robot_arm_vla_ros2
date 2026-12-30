@@ -8,6 +8,7 @@ CAMERA = (0.015, -0.0105, 0.080)    # the camera on the wrist (m), how far it ti
 TILT, FOCAL = 0.59, 448.6
 ABOVE, HOVER, NEAR, PRESS = 40.0, 12.0, 3.0, -3.0    # heights over the button (mm): the saved pose, clear of the parts, just over it, pushing it
 CLOSE, NUDGES, MOST_OFF = 0.4, 6, 0.12   # over the button: sideways error that is good enough (mm), tries, most to aim off (rad)
+LIFT, LIFTS, CLEAR = 0.01, 15, 4.2  # off the button: the shoulder lifts in such steps (rad), at most so many, until the tip is this high (mm)
 STYLUS = 0.145                      # from the last joint to the stylus's tip (m)
 
 # ---- the board: how bright it is every STEP mm (0 dark to 9 light, "." not used), and how high its parts are ----
@@ -364,7 +365,16 @@ def run(k1):
     press = [p + o for p, o in zip(press, aim_off)]
     go(press)                                               # stopping a little short is expected: the button pushes back
     k1.wait(0.4)
-    go(near)
+    # off the button: friction lets the other joints start before the shoulder, which would swing the tip into the part
+    # beside the button. So the shoulder lifts it alone, up and slightly outwards, until the tip really is above the parts
+    for tries in range(LIFTS):
+        press[1] += LIFT
+        k1.move_joints(dict(zip(NAMES, press)), timeout=1.0)
+        k1.wait(0.15)
+        seen = k1.observe()["joints"]
+        at, _ = tip([seen[n] for n in NAMES])
+        if at[2] - SURFACE - 1.6 >= CLEAR:
+            break
     back = go(above)
     after = check() if back["ok"] else None
     report.update(button=button, press=verdict(button, before, after), lights_before=before, lights_after=after)

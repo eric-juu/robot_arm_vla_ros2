@@ -329,7 +329,7 @@ class SophiaLake:
         if self.frozen:
             self._note(now, "loading failed: the core hangs")
             self._step_done("debugger", now)
-            return "the debugger can't stop the core: it is still waiting for a read. Only a reset ends that"
+            return "the debugger could not halt the core: timed out"
         self._note(now, "program loaded")
         self._step_done("loaded" if "froze" in self._steps else "spoiled", now)
         self._will_hang = self.running = False
