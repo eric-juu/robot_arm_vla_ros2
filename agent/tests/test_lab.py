@@ -13,12 +13,13 @@ pytest.importorskip("mujoco")
 pytest.importorskip("PIL")
 
 from k1_agent.cli import load_config  # noqa: E402
+from k1_agent.lab import benchmark as bm  # noqa: E402
 from k1_agent.lab import coordinator as co  # noqa: E402
 from k1_agent.lab import learning as ln  # noqa: E402
-from k1_agent.lab import repeats as rp  # noqa: E402
 from k1_agent.lab import trials as tr  # noqa: E402
 from k1_agent.lab.server import LabServer  # noqa: E402
 from k1_agent.lab.store import SHARED, Store, compare  # noqa: E402
+from k1_agent.pricing import Pricing  # noqa: E402
 from k1_agent.sim import scene as sc  # noqa: E402
 from k1_agent.sim.physics import PHYSICS_POSES, World  # noqa: E402
 
@@ -53,11 +54,16 @@ assert args[args.index("--setting-sources") + 1] == "project" and not os.path.ex
 if model.startswith("pupil"):
     import argparse
     from k1_agent.cli import make_toolbox
-    flags = argparse.Namespace(allow_motion=True, allow_enable=False, max_steps=None, profile="teach")
+    flags = argparse.Namespace(allow_motion="--allow-motion" in server, allow_enable=False, max_steps=None, profile="teach")
     with K1Client(server[server.index("--url") + 1], os.environ["K1_WEB_TOKEN"]) as client:
         tools = make_toolbox(config, flags, client, Trace(config["runs_dir"], "mcp"))
         skills = [s["name"] for s in tools.skills.list()]
-        if "practice" in config:
+        if "can't try it" in args[args.index("-p") + 1]:           # zero-shot
+            assert "practice_check" not in tools.available() and not tools.call("go_pose", {"name": "home"})[0]["ok"]
+            assert ("SKILLS FROM OTHER TASKS" in args[args.index("-p") + 1]) == bool(skills)
+            code = tools.call("read_skill", {"name": skills[0]})[0]["program"] if skills else "def run(k1): return {'task_done': None}"
+            tools.call("save_skill_draft", {"name": "written", "markdown": "Run it.", "code": code})
+        elif config.get("practice"):
             assert skills in ([], ["both"]) and "practice_check" in tools.available() and "k1.go_pose" in args[args.index("-p") + 1]
             assert tools.call("practice_check", {})[0]["what_happened"] == "missed"
             bad = tools.call("practice_program", {"code": "def run(k1): return k1.go_home()", "layouts": 1})[0]["tries"]
@@ -497,41 +503,136 @@ def test_learning_from_first_tries_to_tries_again(lab):
     assert not result["finished"] and "spending limit" in result["note"] and result["cost_usd"] <= 0.7
 
 
-def test_repeated_practice(lab):
-    """Both versions of practice, twice each, and then every program alone on the same layouts."""
+def finished_benchmark(ask, wait, key):
+    assert not wait(idle, 240)["lab"].get("error")
+    return ask(f"api/benchmark/{key}")
+
+
+def test_a_benchmark(lab):
+    """Practice with and without the record; then the program it wrote helps on a task the model can't try, and runs alone."""
     server, ask, wait, _ = lab
-    spec = {"task": "two-buttons", "vary": {}, "model": "claude-code:pupil", "repeats": 2, "checks": 2, "learn_usd": 1, "max_cost_usd": 1.3, "at_once": 2}
-    for wrong in ({"task": "tea"}, {"model": "exact"}, {"versions": ["x"]}, {"versions": []}, {"seed": 7}, {"practice_seed": 99}, {"repeats": 0}):
-        assert ask("api/do/run-repeats", {"repeats": {**spec, **wrong}})[0] == 400, wrong
-    clean = rp.check(spec)
-    assert rp.check(clean) == clean and [(s["trial"], s["version"]) for s in rp.sessions(clean)] == [(0, "plain"), (1, "record"), (3, "record"), (2, "plain")]
-    key = ask("api/do/run-repeats", {"repeats": spec})["id"]
-    assert not wait(idle, 240)["lab"].get("error")
-    result = ask(f"api/repeats/{key}")
-    assert not result["finished"] and "spending limit" in result["note"] and result["cost_usd"] <= 1.3
-    ask("api/do/resume-repeats", {"id": key, "max_cost_usd": 4})
-    assert not wait(idle, 240)["lab"].get("error")
-    result = ask(f"api/repeats/{key}")
-    assert result["finished"], result
-    assert [(v["version"], v["done"], v["mean"], v["low"], v["high"], v["tests"], v["false_successes"]) for v in result["lines"]] == [
-        ("plain", 2, 1, 1, 1, 4, 0), ("record", 2, 1, 1, 1, 4, 0)]
-    assert result["cost_usd"] == pytest.approx(0.8) and "go_pose" in result["lines"][1]["sessions"][0]["skills"][0]["code"]
+    spec = {"tasks": ["two-buttons"], "spread": 0, "models": ["claude-code:pupil"], "repeats": 1, "checks": 2, "learn_usd": 1, "max_cost_usd": 1.1, "at_once": 2,
+            "conditions": [{"name": "plain", "record": False}, {"name": "record"}]}
+    planned = ask("api/do/plan-benchmark", {"benchmark": spec})
+    assert (planned["practices"], planned["most_usd"], planned["tests"]) == (2, 2, 4) and any("limit of $1.1" in w for w in planned["warnings"])
+    key = ask("api/do/run-benchmark", {"benchmark": spec})["id"]
+    result = finished_benchmark(ask, wait, key)
+    assert not result["finished"] and "spending limit" in result["note"] and result["cost_usd"] <= 1.1
+    ask("api/do/resume-benchmark", {"id": key, "max_cost_usd": 4})
+    result = finished_benchmark(ask, wait, key)
+    assert result["finished"] and result["reference"] == {"two-buttons": {"ok": 2, "tests": 2}}, result
+    assert [(v["condition"], v["mean"], v["tests"], v["false_successes"], v["complete"]) for v in result["lines"]] == [("plain", 1, 2, 0, True), ("record", 1, 2, 0, True)]
+    assert result["cost_usd"] == pytest.approx(0.4) and "go_pose" in result["lines"][1]["tasks"]["two-buttons"]["sessions"][0]["skills"][0]["code"]
     library = ask("api/library")
-    assert library["repeats"][0]["id"] == key and result["practice"] not in [r["id"] for r in library["runs"]]
-    assert ask("api/do/delete-run", {"id": result["practice"]})[0] == 400
-    ask("api/do/delete-repeats", {"id": key})
-    assert ask("api/library")["repeats"] == [] and ask(f"api/runs/{result['practice']}")[0] == 400
+    assert library["benchmarks"][0]["id"] == key and result["runs"]["two-buttons"] not in [r["id"] for r in library["runs"]]
+    assert ask("api/do/delete-run", {"id": result["runs"]["two-buttons"]})[0] == 400
+
+    refs = [c["ref"] for c in ask("api/skill-choices")["skills"]]
+    same, single = f"practised:{key}/two-buttons/1", next(r for r in refs if r.startswith("session:"))
+    assert same in refs
+    zero = {**spec, "how": "write", "max_cost_usd": 2, "conditions": [{"name": "no skills"}, {"name": "with skills", "skills": [same]}]}
+    result = finished_benchmark(ask, wait, ask("api/do/run-benchmark", {"benchmark": zero})["id"])
+    assert [(v["condition"], v["mean"]) for v in result["lines"]] == [("no skills", 0), ("with skills", 1)], result
+    assert result["lines"][1]["tasks"]["two-buttons"]["sessions"][0]["practice"]["known"] == ["both"]
+
+    alone = {**spec, "how": "test", "models": [], "conditions": [{"name": "the first", "skills": [single]}]}
+    result = finished_benchmark(ask, wait, ask("api/do/run-benchmark", {"benchmark": alone})["id"])
+    assert result["finished"] and (result["cost_usd"], result["lines"][0]["mean"], result["lines"][0]["model"]) == (0, 1, bm.NO_AI)
+    with urllib.request.urlopen(f"{server.url}/api/benchmarks.csv?ids={key}") as response:
+        lines = response.read().decode().splitlines()
+    assert lines[0].split(",") == list(bm.FIELDS) and len(lines) == 4 and "claude-code,pupil,default,plain" in lines[1]
+    ask("api/do/delete-benchmark", {"id": key})
+    assert key not in [b["id"] for b in ask("api/library")["benchmarks"]] and ask(f"api/benchmark/{key}")[0] == 400
 
 
-def test_a_practice_without_a_program_counts_as_nothing_and_one_that_broke_off_does_not_count():
-    spec = rp.check({"task": "two-buttons", "model": GOOD, "repeats": 2, "checks": 2})
-    row = {"cost_usd": 1.0, "skills": []}
-    rows = [{**row, "trial": 0, "program": "a"}, {**row, "trial": 2, "program": None}, {**row, "trial": 1, "program": None, "error": "limit"}]
-    right, lie = {"ok": True, "said": "done"}, {"ok": False, "said": "done"}
-    plain, record = rp.summary(spec, rows, {"0": {"program": "a", "rows": [right, lie]}})
-    assert ([s["score"] for s in plain["sessions"]], plain["mean"], plain["false_successes"]) == ([0.5, 0.0], 0.25, 1)
-    assert [s["score"] for s in record["sessions"]] == [None, None] and record["mean"] is None
-    assert rp.summary(spec, rows, {"0": {"program": "a", "rows": [right]}})[0]["sessions"][0]["score"] is None         # tests still running
+LEARN = {"tasks": ["two-buttons", "chip"], "models": [GOOD, "antigravity:gemini-4-neon@high"], "repeats": 2, "checks": 2, "admit_checks": 5,
+         "conditions": [{"name": "nothing"}, {"name": "keeps", "keep": True}], "again": True}
+
+
+def test_benchmarks_are_checked():
+    clean = bm.check(LEARN)
+    assert bm.check(clean) == clean and clean["again"] and bm.check({**LEARN, "conditions": None})["again"] is False
+    for wrong in ({"tasks": []}, {"tasks": ["tea"]}, {"tasks": ["chip", "chip"]}, {"models": []}, {"models": ["exact"]}, {"models": ["me:x"]}, {"how": "x"}, {"seed": 7},
+                  {"repeats": 0}, {"repeats": True}, {"practice_seed": 97}, {"spread": 9}, {"conditions": []}, {"conditions": [{"name": "a"}, {"name": "a"}]},
+                  {"conditions": [{"name": "a", "skills": "x"}]}, {"name": "x" * 81}, {"how": "test"}, {"repeats": 10, "conditions": [{"name": str(i), "keep": True} for i in range(3)]}):
+        with pytest.raises(tr.ExperimentError):
+            bm.check({**LEARN, **wrong})
+    order = bm.sessions(clean, "chip")
+    assert len({bm.identity(s) for s in order}) == len(order) == 8 and order[0]["model"] == GOOD and order[4]["condition"] == 1
+    back = bm.sessions(clean, "chip", True)
+    assert len(back) == 4 and {s["condition"] for s in back} == {1} and not {s["trial"] for s in back} & {s["trial"] for s in order}
+    assert bm.of_task({**clean, "spread": 0.5}, "chip")["vary"] == {"position_mm": 2.5, "angle_deg": 2.5} and bm.of_task({**clean, "spread": 0.0}, "chip")["vary"] == {}
+
+
+def test_a_plan_says_what_a_model_lacks():
+    prices, plan = Pricing.load(), lambda *models: bm.plan({**LEARN, "models": list(models)}, prices)
+    assert not any("priced" in w or "price" in w for w in plan("claude-code:some-new-model@high")["warnings"])
+    warnings = " ".join(plan("codex:gpt-unheard-of")["warnings"])
+    assert "no price" in warnings and "time limit" in warnings and "own default" in warnings
+    for hopeless in ("antigravity:gemini-unheard-of@high", "gemini:gemini-4-argon@high"):
+        with pytest.raises(tr.ExperimentError):
+            plan(hopeless)
+
+
+def test_scores_of_a_benchmark():
+    spec = bm.check({**LEARN, "models": [GOOD], "tasks": ["two-buttons"], "again": False})
+    who = lambda condition, repeat: {"task": "two-buttons", "model": GOOD, "condition": condition, "repeat": repeat, "again": False}  # noqa: E731
+    row = {"cost_usd": 1.0, "wall_s": 60, "trial": 0}
+    rows = [{**row, **who(0, 0), "program": "a"}, {**row, **who(0, 1), "program": None}, {**row, **who(1, 0), "program": None, "error": "limit"}]
+    ran = [{**who(0, 0), "kind": "test", "layout": 0, "ok": True, "said": "done"}, {**who(0, 0), "kind": "test", "layout": 1, "ok": False, "said": "done"}]
+    nothing, keeps = bm.summary(spec, rows, ran)
+    cell = nothing["tasks"]["two-buttons"]
+    assert ([s["score"] for s in cell["sessions"]], nothing["mean"], nothing["false_successes"], nothing["cost_usd"]) == ([0.5, 0.0], 0.25, 1, 1)      # no program: 0
+    assert keeps["mean"] is None and not keeps["complete"]                                                                          # broke off: doesn't count
+    assert bm.summary(spec, rows, ran[:1])[0]["tasks"]["two-buttons"]["sessions"][0]["score"] is None                               # tests still running
+
+
+def test_what_is_learned_is_kept_only_if_it_works(tmp_path):
+    store = Store(str(tmp_path))
+    shelf = store.benchmarks
+    library = tmp_path / "library"
+    library.mkdir()
+    (library / "old.md").write_text("---\ndescription: x\n---\nold")
+    spec = {**LEARN, "models": [GOOD], "conditions": [{"name": "nothing"}, {"name": "keeps", "keep": True, "skills": ["library:old"]}]}
+    for wrong in ("library:none", "library:../old", "session:x", "practised:x/chip/0", "tea"):
+        with pytest.raises(tr.ExperimentError):
+            shelf.new({**spec, "conditions": [{"name": "a", "skills": [wrong]}]}, {}, str(library))
+    assert shelf.all() == [] and os.listdir(shelf.folder) == []
+    key = shelf.new(spec, {}, str(library))
+    about = shelf.about(key)
+    for s in bm.sessions(about["spec"], "two-buttons"):
+        store.add_row(about["runs"]["two-buttons"], {**s, "program": "press", "skills": ["press"], "cost_usd": 1.0, "wall_s": 1.0, "outcome": "wrote press"})
+        folder = tmp_path / os.path.relpath(os.path.dirname(shelf.program(about, {**s, "program": "press"})), tmp_path)
+        folder.mkdir(parents=True)
+        (folder / "press.md").write_text("how")
+        (folder / "press.py").write_text("def run(k1): pass")
+        for layout in range(5):         # 4 of 5 is enough, a false "done" is not
+            shelf.add_test(key, {**{k: s[k] for k in ("task", "model", "condition", "repeat", "again")}, "kind": "admit", "layout": bm.ADMIT_FROM + layout,
+                                 "ok": layout > 0, "said": "done" if layout or s["repeat"] else "not done"})
+
+    class FakeLab:
+        pass
+    FakeLab.store = store
+    work = bm.Benchmark(FakeLab(), key)
+    found = {(s["condition"], s["repeat"]): work._library(s, str(tmp_path / "now")) for s in bm.sessions(about["spec"], "chip")}
+    assert found == {(0, 0): [], (0, 1): [], (1, 0): ["old", "two-buttons-press"], (1, 1): ["old"]}
+    assert (tmp_path / "now").is_dir() and work.spent() == 4
+
+
+def test_results_of_repeated_practice_still_open(tmp_path):
+    store = Store(str(tmp_path))
+    run = store.new_run(tr.check({**RST, "target": "rst+sw1", "models": [GOOD], "max_cost_usd": 5}), {}, repeats="x")
+    for trial, version in ((0, "plain"), (1, "record")):
+        store.add_row(run, {"trial": trial, "repeat": 0, "version": version, "model": GOOD, "program": "p", "skills": [], "cost_usd": 1.0, "wall_s": 60, "outcome": "wrote p"})
+    test = {"trial": 0, "ok": True, "said": "done", "outcome": "ok"}
+    old = {"spec": {"task": "two-buttons", "model": GOOD, "name": "Old", "versions": ["plain", "record"], "repeats": 1, "checks": 1, "seed": 301},
+           "started": "", "note": "", "finished": True, "versions": {}, "practice": run, "tests": {"1": {"program": "p", "rows": [test]}, "0": {"program": "p", "rows": [{**test, "ok": False}]}}}
+    (tmp_path / "repeats" / "x.json").write_text(json.dumps(old))
+    result = store.benchmarks.result("x")
+    assert [(v["condition"], v["mean"]) for v in result["lines"]] == [("sees only the end result", 0), ("can look up every step", 1)] and result["old"]
+    assert store.benchmarks.all()[0]["name"] == "Old" and len(store.benchmarks.table(["x"])) == 2
+    store.benchmarks.delete("x")
+    assert store.benchmarks.all() == []
 
 
 def test_bringing_a_frozen_chip_back():
@@ -707,7 +808,7 @@ def test_a_job_learns_what_it_cannot_do_and_the_next_one_knows_it(lab):
     assert job["cost_usd"] == pytest.approx(0.8) and not os.path.exists(os.path.join(server.config["skills_dir"], "both.md"))
     library = ask("api/library")
     assert [s["name"] for s in library["learned"]] == ["both"] and "accepted by rule" in library["learned"][0]["note"]
-    assert library["runs"] == [] and ask("api/do/resume-job", {"id": key})[0] == ask("api/do/delete-run", {"id": job["attempts"]})[0] == 400
+    assert job["attempts"] not in [r["id"] for r in library["runs"]] and ask("api/do/resume-job", {"id": key})[0] == ask("api/do/delete-run", {"id": job["attempts"]})[0] == 400
 
     again = ask("api/do/run-job", {"job": {**JOB, "model": "claude-code:pupil-job"}})["id"]             # knows it from the start
     wait(idle, 60)
@@ -716,7 +817,8 @@ def test_a_job_learns_what_it_cannot_do_and_the_next_one_knows_it(lab):
     ask("api/do/delete-job", {"id": key})
     assert [j["id"] for j in ask("api/library")["jobs"]] == [again] and len(ask("api/library")["learned"]) == 1
     ask("api/do/forget-skill", {"name": "both"})
-    assert ask("api/library")["learned"] == [] and len(os.listdir(os.path.join(server.store.learned_dir, "old"))) == 2
+    assert ask("api/library")["learned"] == [] and \
+        len([f for f in os.listdir(os.path.join(server.store.learned_dir, "old")) if f.split("-")[-1] in ("both.md", "both.py")]) == 2
 
 
 def test_a_skill_that_fails_on_the_bench_goes_back_to_practice_once(lab):
@@ -780,7 +882,9 @@ def test_a_job_asks_a_person_when_the_camera_cannot_tell(lab, monkeypatch):
 
 
 def test_a_job_pauses_when_the_ai_cannot_work_and_goes_on_later(lab):
-    server, ask, wait, _ = lab
+    server, ask, wait, folder = lab
+    if (folder / "mended").exists():
+        (folder / "mended").unlink()            # an earlier test lets this AI work again
     key = ask("api/do/run-job", {"job": {**JOB, "model": BROKEN}})["id"]
     wait(idle, 60)
     job = ask(f"api/job/{key}")

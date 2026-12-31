@@ -23,9 +23,9 @@ from k1_agent import bench, blocks
 from k1_agent.client import K1Client, StoppedByOperator
 from k1_agent.evals.evaluate import AutoOperator, Page, parse_model, versions
 from k1_agent.lab import trials as tr
+from k1_agent.lab.benchmark import Benchmark, check as check_benchmark
 from k1_agent.lab.coordinator import Job, check as check_job
 from k1_agent.lab.learning import Learning, check as check_learning
-from k1_agent.lab.repeats import Repeats, check as check_repeats
 from k1_agent.lab.store import PARENTS, Store
 from k1_agent.pricing import Spending
 from k1_agent.primitives import Primitives
@@ -110,7 +110,7 @@ class Lab:
 
         def body():
             end = {"state": "idle", "last": now.get("run"), "last_suite": now.get("suite"), "last_bench": now.get("bench"),
-                   "last_learning": now.get("learning"), "last_repeats": now.get("repeats"), "last_job": now.get("job")}
+                   "last_learning": now.get("learning"), "last_benchmark": now.get("benchmark"), "last_job": now.get("job")}
             try:
                 end.update(work() or {})
             except Exception as e:
@@ -180,20 +180,21 @@ class Lab:
         self.store.update_learning(key, note="")
         self._start({"learning": key}, lambda: Learning(self, key).run())
 
-    def run_repeats(self, spec: dict) -> str:
+    def run_benchmark(self, spec: dict) -> str:
         if self.busy():
             raise Busy("something is already running; stop it or wait for it to finish")
-        key = self.store.new_repeats(spec, versions(self.config, self.config["skills_dir"]))
-        self._start({"repeats": key}, lambda: Repeats(self, key).run())
+        key = self.store.benchmarks.new(spec, versions(self.config, self.config["skills_dir"]), self.config["skills_dir"])
+        work = Benchmark(self, key)
+        self._start({"benchmark": key}, work.run)
         return key
 
-    def resume_repeats(self, key: str, max_cost_usd: float | None = None):
+    def resume_benchmark(self, key: str, max_cost_usd: float | None = None):
         if self.busy():
             raise Busy("something is already running; stop it or wait for it to finish")
-        if max_cost_usd is not None:
-            self.store.update_repeats(key, spec=check_repeats({**self.store.repeats(key)["spec"], "max_cost_usd": max_cost_usd}))
-        self.store.update_repeats(key, note="")
-        self._start({"repeats": key}, lambda: Repeats(self, key).run())
+        Benchmark(self, key)                    # can it go on?
+        spec = self.store.benchmarks.about(key)["spec"]
+        self.store.benchmarks.update(key, note="", spec=spec if max_cost_usd is None else check_benchmark({**spec, "max_cost_usd": max_cost_usd}))
+        self._start({"benchmark": key}, Benchmark(self, key).run)
 
     def run_job(self, spec: dict) -> str:
         if self.busy():

@@ -31,6 +31,7 @@ from datetime import datetime
 import yaml
 
 from k1_agent.evals import taskgen
+from k1_agent.harnesses import CLIS, HARNESSES
 from k1_agent.pricing import Spending
 from k1_agent.primitives import ARM_JOINTS
 from k1_agent.tools import MOTION_TOOLS as MOTION_NAMES
@@ -39,7 +40,7 @@ from k1_agent.trace import Trace
 AGENT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_ANSWER = "Yes, go ahead."
 DEFAULT_TOL = 0.03
-CLI_AGENTS = {"claude-code": "claude", "codex": "codex", "antigravity": "agy"}     # providers run as a coding agent's CLI
+CLI_AGENTS = {name: h.command for name, h in CLIS.items()}         # providers run as a coding agent's CLI
 FAILED_MOVE = {"not_reached", "rejected", "safety_interlock", "step_budget_exhausted", "not_ready", "stale_state",
                "unavailable", "connection"}
 TASK_KEYS = {"id", "tier", "prompt", "check", "modes", "start", "start_gripper", "allow_motion", "operator_answer",
@@ -84,7 +85,7 @@ def parse_model(text: str) -> ModelSpec:
             provider = "openai"
         else:
             raise EvalError(f"can't tell the provider of {model!r}; write it as provider:model")
-    if provider not in ("anthropic", "openai", "gemini", "program", *CLI_AGENTS):
+    if provider not in ("program", *HARNESSES):
         raise EvalError(f"unknown provider {provider!r} in {text!r}")
     if effort and provider == "program":
         raise EvalError(f"effort levels aren't supported for {provider} ({text})")

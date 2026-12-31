@@ -10,12 +10,10 @@ const VARY = {      // setting -> [label, unit shown, what the page's number is 
   stylus_mm: ["Stylus off center", "mm", 1, 0.1],
 };
 const BASELINES = {taught: ["Saved poses", "no AI, free: repeats recorded moves, blind"], exact: ["Perfect sight", "no AI, free: the best that seeing could do"]};
-const TOOLS = {"claude-code": "Claude Code", codex: "Codex", antigravity: "Antigravity", anthropic: "API", openai: "API", gemini: "API"};
 let library = null, state = null, editing = null, shown = null, run = null, picked = null, extra = [], wasBusy = false;
 let benchRun = null;                                    // the self-running test on show
 let job = null;                                          // the job on show
 let learning = null;                                     // the learning run on show
-let repeated = null;                                     // the repeated practice on show
 let suiteForm = false, tasks = [], suiteRun = null;     // the form edits a suite, its tasks; the suite's run on show
 
 function el(tag, props = {}, ...children) {
@@ -38,12 +36,16 @@ const money = (v) => v == null ? "–" : v < 0.1 ? `$${v.toFixed(3)}` : `$${v.to
 // claude-code:claude-opus-5-6@high -> ["Opus 5.6 (high)", "Claude Code"]
 function names(model) {
   if (BASELINES[model]) return [BASELINES[model][0], "no AI"];
+  if (model === "no-ai") return ["No AI", ""];
   const [, provider, id, effort] = model.match(/^([^:]+):([^@]+)@?(.*)$/);
   const claude = id.match(/^claude-([a-z]+)-(\d+)-(\d+)/);
   const name = claude ? `${claude[1][0].toUpperCase()}${claude[1].slice(1)} ${claude[2]}.${claude[3]}` :
     /^gemini-/.test(id) ? id.split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ") : id;
-  return [name + (effort ? ` (${effort})` : ""), TOOLS[provider] || provider];
+  const harness = library && library.harnesses && library.harnesses[provider];
+  return [name + (effort ? ` (${effort})` : ""), harness ? harness.label : provider];
 }
+const isModel = (text) => /^[^:]+:[A-Za-z0-9][\w./@-]*$/.test(text) && text.split(":")[0] in (library.harnesses || {});
+const howToWrite = () => `Write it as harness:model or harness:model@effort, for example claude-code:claude-opus-5-6@high. Harnesses: ${Object.keys(library.harnesses).join(", ")}.`;
 const oneName = (model) => names(model)[0];
 const taskName = (scene, target) => scene === "sophia" ? `Press ${target.split("+").map((b) => b.toUpperCase().replace("_", " ")).join(", then ")} on the Sophia Lake` : target === "red_on_blue" ? "Stack the red block on the blue one" : target === "red_on_blue_on_green" ? "Build a tower: green, blue, then red" : target === "rescue_chip" ? "Bring a frozen chip back" : target === "blocks_in_a_row" ? "Take the tower apart into a row" : "Pick up the red block";
 
@@ -65,7 +67,8 @@ async function poll() {
     if (shown && ((busy || wasBusy) && lab.run === shown || wasBusy && !busy && shown === lab.last)) await showRun(shown, true);
     if (benchRun && !$("bench-result").hidden && (busy && lab.bench === benchRun.id || wasBusy && !busy && lab.last_bench === benchRun.id)) await showBench(benchRun.id, true);
     if (learning && !$("learning-result").hidden && (busy && lab.learning === learning.id || wasBusy && !busy && lab.last_learning === learning.id)) await showLearning(learning.id, true);
-    if (repeated && !$("repeats-result").hidden && (busy && lab.repeats === repeated.id || wasBusy && !busy && lab.last_repeats === repeated.id)) await showRepeats(repeated.id, true);
+    if (benchmark && !$("benchmark-result").hidden && (busy && lab.benchmark === benchmark.id || wasBusy && !busy && lab.last_benchmark === benchmark.id)) await showBenchmark(benchmark.id, true);
+    if (!$("benchmark-form").hidden && $("bm-models").dataset.known !== JSON.stringify(state.models)) renderBenchmarkModels();
     if (job && !$("job-result").hidden && (busy && lab.job === job.id || wasBusy && !busy && lab.last_job === job.id)) await showJob(job.id, true);
     updateRunButton();
     wasBusy = busy;
@@ -99,15 +102,15 @@ function renderLists() {
     r.id === onShow, () => r.isSuite ? showSuite(r.id) : showRun(r.id))));
   $("learnings").replaceChildren(...(library.learnings || []).map((r) => item(r.name, `${r.started}, ${r.finished ? "finished" : "not finished"}`,
     !$("learning-result").hidden && !!learning && learning.id === r.id, () => showLearning(r.id))));
-  $("repeats").replaceChildren(...(library.repeats || []).map((r) => item(r.name, `${r.started}, ${oneName(r.model)}, ${r.finished ? "finished" : "not finished"}`,
-    !$("repeats-result").hidden && !!repeated && repeated.id === r.id, () => showRepeats(r.id))));
+  $("benchmarks").replaceChildren(...(library.benchmarks || []).map((b) => item(b.name, `${b.started}, ${b.how === "test" ? "no AI" : b.models.length > 1 ? `${b.models.length} models` : oneName(b.models[0])}, ${b.finished ? "finished" : "not finished"}`,
+    !$("benchmark-result").hidden && !!benchmark && benchmark.id === b.id, () => showBenchmark(b.id))));
   $("jobs").replaceChildren(...(library.jobs || []).map((j) => item(j.name, `${j.started}, ${oneName(j.model)}${j.teacher && j.teacher !== j.model ? ` with ${oneName(j.teacher)}` : ""}, ${j.status}`,
     !$("job-result").hidden && !!job && job.id === j.id, () => showJob(j.id))));
   $("benches").replaceChildren(...library.benches.map((b) => item(benchName(b), `${b.started}, ${b.status}`,
     !$("bench-result").hidden && !!benchRun && benchRun.id === b.id, () => showBench(b.id))));
   if (!runs.length) $("runs").append(el("li", {className: "muted", textContent: "none yet"}));
 }
-function show(id) { for (const part of ["form", "result", "suite-result", "bench-form", "bench-result", "learning-form", "learning-result", "repeats-form", "repeats-result", "job-form", "job-result", "failures", "empty"]) $(part).hidden = part !== id; }
+function show(id) { for (const part of ["form", "result", "suite-result", "bench-form", "bench-result", "learning-form", "learning-result", "benchmark-form", "benchmark-result", "job-form", "job-result", "failures", "empty"]) $(part).hidden = part !== id; }
 
 // ---- designing ----
 
@@ -144,8 +147,8 @@ function updateRunButton() {
 $("form").addEventListener("input", updateRunButton);
 $("add").addEventListener("click", () => {
   const model = $("other").value.trim();
-  if (!/^(claude-code|codex|antigravity|anthropic|openai|gemini):[A-Za-z0-9][\w./@-]*$/.test(model)) {
-    $("form-error").textContent = "Write it as provider:model, for example claude-code:sonnet. Providers: claude-code, codex, antigravity, anthropic, openai, gemini.";
+  if (!isModel(model)) {
+    $("form-error").textContent = howToWrite();
     return;
   }
   $("form-error").textContent = "";
@@ -310,16 +313,16 @@ function renderRun(news) {
   const limit = el("input", {type: "number", min: 0.01, max: 1000, step: "any", value: (spec.max_cost_usd || 5) * 2, ariaLabel: "New spending limit in US$", style: "width: 90px"});
   $("r-actions").replaceChildren(...[
     run.suite ? el("button", {textContent: "Back to the suite", onclick: () => showSuite(run.suite)}) : null,
-    run.repeats ? el("button", {textContent: "Back to the repeated practice", onclick: () => showRepeats(run.repeats)}) : null,
+    run.benchmark || run.repeats ? el("button", {textContent: "Back to the benchmark", onclick: () => showBenchmark(run.benchmark || run.repeats)}) : null,
     run.learning ? el("button", {textContent: "Back to the learning run", onclick: () => showLearning(run.learning)}) : null,
     run.job ? el("button", {textContent: "Back to the job", onclick: () => showJob(run.job)}) : null,
-    unfinished && !active && !run.suite && !run.learning && !run.repeats && !run.job ? el("button", {className: "primary", textContent: "Continue", disabled: lab.state !== "idle", onclick: async () => {
+    unfinished && !active && !run.suite && !run.learning && !run.repeats && !run.benchmark && !run.job ? el("button", {className: "primary", textContent: "Continue", disabled: lab.state !== "idle", onclick: async () => {
       try { await act("resume", {id: run.id, ...(limited ? {max_cost_usd: +limit.value} : {})}); } catch (e) { alert(e.message); }
     }}) : null,
-    unfinished && !active && limited && !run.suite && !run.learning && !run.repeats && !run.job ? el("label", {className: "row"}, "with a new limit of $", limit) : null,
-    active || run.learning || run.repeats || run.job ? null : el("button", {textContent: "Edit and run again", onclick: () => openForm({...spec})}),
+    unfinished && !active && limited && !run.suite && !run.learning && !run.repeats && !run.benchmark && !run.job ? el("label", {className: "row"}, "with a new limit of $", limit) : null,
+    active || run.learning || run.repeats || run.benchmark || run.job ? null : el("button", {textContent: "Edit and run again", onclick: () => openForm({...spec})}),
     el("button", {textContent: "Export", onclick: () => download(`${spec.name} results`, run)}),
-    mine || run.suite || run.learning || run.repeats || run.job ? null : el("button", {textContent: "Delete", onclick: async () => {
+    mine || run.suite || run.learning || run.repeats || run.benchmark || run.job ? null : el("button", {textContent: "Delete", onclick: async () => {
       if (!confirm("Delete this run and its pictures?")) return;
       try { await act("delete-run", {id: run.id}); } catch (e) { return alert(e.message); }
       shown = null;
@@ -628,81 +631,6 @@ async function showLearning(id, again) {
   if (!$("lr-skills").children.length) $("lr-skills").append(el("p", {className: "muted", textContent: "Nothing yet."}));
 }
 
-// ---- repeated practice ----
-
-const SEES = {plain: "Only the end result", record: "Every step"};
-$("new-repeats").addEventListener("click", () => {
-  shown = null;
-  if (!$("r-task").options.length) $("r-task").replaceChildren(...Object.entries(library.learn_tasks || {}).map(([k, t]) => new Option(t.name, k)));
-  const known = state && state.models || [], before = $("r-model").value, ready = known.find((m) => m.ready);
-  $("r-model").replaceChildren(...known.map((m) => Object.assign(new Option(names(m.model).join(" · "), m.model), {disabled: !m.ready})));
-  if (before || ready) $("r-model").value = before || ready.model;
-  $("r-error").textContent = known.length ? "" : "Still checking which AIs are signed in. Press New again in a moment.";
-  show("repeats-form");
-  renderLists();
-  scrollTo(0, 0);
-});
-$("r-run").addEventListener("click", async () => {
-  $("r-run").disabled = true;
-  $("r-error").textContent = "";
-  try {
-    const versions = $("r-versions").value.split(",");
-    const {id} = await act("run-repeats", {repeats: {task: $("r-task").value, model: $("r-model").value, versions, repeats: +$("r-repeats").value,
-      checks: +$("r-checks").value, seed: +$("r-seed").value, learn_usd: +$("r-learn").value, learn_minutes: +$("r-minutes").value,
-      max_cost_usd: +$("r-cost").value, at_once: 2}});
-    await loadLibrary();
-    await showRepeats(id);
-  } catch (e) { $("r-error").textContent = e.message; }
-  $("r-run").disabled = false;
-});
-
-async function showRepeats(id, again) {
-  const next = await call(`repeats/${id}`);
-  if (again && ($("repeats-result").hidden || repeated.id !== id)) return;
-  shown = null;
-  const lab = state ? state.lab : {state: "idle"}, active = lab.state !== "idle" && lab.repeats === id;
-  const news = !again || JSON.stringify(next) !== JSON.stringify(repeated) || $("rr-actions").dataset.active !== String(active);
-  repeated = next;
-  show("repeats-result");
-  renderLive($("rr-live"), active ? lab.live : []);
-  if (!again) { renderLists(); scrollTo(0, 0); }
-  if (!news) return;
-  $("rr-actions").dataset.active = active;
-  const r = next, spec = r.spec;
-  $("rr-name").textContent = spec.name;
-  $("rr-about").textContent = `${oneName(spec.model)}, ${spec.repeats} practices per version, ${spec.checks} new layouts for each program, ${variation(spec.vary)}. Started ${r.started}. So far ${money(r.cost_usd)} of at most ${money(spec.max_cost_usd)}.`;
-  $("rr-note").textContent = (active ? "" : r.finished ? "Finished. " : `Not finished. ${r.note} `) + (r.broke_off.length ? `${r.broke_off.length} practice${r.broke_off.length > 1 ? "s" : ""} broke off and ${r.broke_off.length > 1 ? "don't" : "doesn't"} count.` : "");
-  const limit = el("input", {type: "number", min: 0.01, max: 1000, step: "any", value: spec.max_cost_usd, ariaLabel: "Limit for everything in US$", style: "width: 90px"});
-  $("rr-actions").replaceChildren(...(active ? [] : [
-    ...(r.finished ? [] : [el("button", {className: "primary", textContent: "Continue", onclick: async () => {
-      try { await act("resume-repeats", {id, max_cost_usd: +limit.value}); } catch (e) { alert(e.message); }
-    }}), el("label", {className: "row"}, "with a limit of $", limit)]),
-    el("button", {textContent: "Export", onclick: () => download(`${spec.name} repeated practice`, r)}),
-    el("button", {textContent: "Delete", onclick: async () => {
-      if (!confirm("Delete this repeated practice, its pictures and the skills it wrote?")) return;
-      try { await act("delete-repeats", {id}); } catch (e) { return alert(e.message); }
-      repeated = null;
-      show("empty");
-      await loadLibrary();
-    }})]));
-  const table = (heads, rows) => [el("thead", {}, el("tr", {}, ...heads.map((t) => el("th", {scope: "col", textContent: t})))), el("tbody", {}, ...rows)];
-  $("rr-table").replaceChildren(...table(["What it sees of a failed try", "Success of its programs, on average", "Worst and best practice", "Said done, but wasn't", "Cost per practice"], r.lines.map((v) => el("tr", {},
-    el("th", {scope: "row", textContent: SEES[v.version]}), el("td", {}, v.done ? percent(v.mean) : "–", el("small", {textContent: ` ${v.done} of ${spec.repeats} practices`})),
-    el("td", {textContent: v.done ? `${percent(v.low)} to ${percent(v.high)}` : "–"}), el("td", {textContent: v.tests ? `${v.false_successes} of ${v.tests}` : "–"}),
-    el("td", {textContent: money(v.cost_usd)})))));
-  const each = r.lines.flatMap((v) => v.sessions);
-  $("rr-sessions").replaceChildren(...table(["Practice", "What it wrote", "Its program alone, no AI", "Said done, but wasn't"], each.map((s) => {
-    const p = s.practice;
-    return el("tr", {}, el("th", {scope: "row", textContent: `${SEES[s.version]}, ${s.repeat + 1}`}),
-      el("td", {}, !p ? "–" : el("button", {className: "link", textContent: p.outcome, title: "See the practices", onclick: () => showRun(r.practice)}),
-        p ? el("small", {textContent: ` ${money(p.cost_usd)}, ${Math.round(p.wall_s / 60)} min, ${p.layouts.length} layouts${p.reason === "budget" ? ", ended at its cost limit" : ""}`}) : null),
-      el("td", {textContent: !p ? "–" : s.program ? `${s.ok} of ${s.tests}` : "no program: counts as 0"}), el("td", {textContent: s.tests ? `${s.false_successes} of ${s.tests}` : "–"}));
-  })));
-  $("rr-skills").replaceChildren(...each.flatMap((s) => (s.skills || []).map((k) => el("details", {}, el("summary", {textContent: `${SEES[s.version]}, ${s.repeat + 1}: ${k.name}${k.code ? " (with a program)" : ""}`}),
-    el("pre", {textContent: k.note || ""}), k.code ? el("pre", {textContent: k.code}) : null))));
-  if (!$("rr-skills").children.length) $("rr-skills").append(el("p", {className: "muted", textContent: "Nothing yet."}));
-}
-
 // ---- jobs: tries, and learns by itself what it can't do ----
 
 $("new-job").addEventListener("click", () => {
@@ -823,5 +751,3 @@ async function showJob(id, again) {
     el("pre", {textContent: s.note || ""}), s.program ? el("pre", {textContent: s.program}) : null)));
   if (!j.skills.length) $("jr-skills").append(el("p", {className: "muted", textContent: "None so far."}));
 }
-
-loadLibrary().then(poll);

@@ -2,19 +2,23 @@
 The Lab's page (`k1-agent lab`): design an experiment, pick models, run it, compare them. It only answers this
 computer's own browser (sim.server.LocalOnly) and has no sign-in of its own, because it can't be reached from elsewhere.
 """
+import csv
+import io
 import os
 import threading
 import time
 
 from k1_agent import accounts
-from k1_agent.lab import trials as tr
 from k1_agent.evals.evaluate import skills_hash
+from k1_agent.harnesses import HARNESSES
+from k1_agent.lab import benchmark as bm
 from k1_agent.lab import coordinator as co
 from k1_agent.lab import learning as ln
-from k1_agent.lab import repeats as rp
+from k1_agent.lab import trials as tr
 from k1_agent.lab.failures import failures
 from k1_agent.lab.runner import MAX_ROUNDS, Busy, Lab
 from k1_agent.lab.store import PARENTS, Store
+from k1_agent.pricing import Pricing
 from k1_agent.sim import sophia
 from k1_agent.sim.physics import ARM, WRIST
 from k1_agent.sim.server import LocalOnly, check_port, free_port
@@ -73,10 +77,14 @@ class LabServer:
         self._check_ready(spec["models"])
         return {"id": self.lab.run_learning(spec)}
 
-    def start_repeats(self, data: dict) -> dict:
-        spec = rp.check(data.get("repeats"))
-        self._check_ready([spec["model"]])
-        return {"id": self.lab.run_repeats(spec)}
+    def plan_benchmark(self, data: dict) -> dict:
+        """What it comes to, or an error: before anybody pays for it."""
+        return bm.plan(data.get("benchmark"), Pricing.load())
+
+    def start_benchmark(self, data: dict) -> dict:
+        spec = self.plan_benchmark(data)["spec"]
+        self._check_ready([m for m in spec["models"] if m != bm.NO_AI])
+        return {"id": self.lab.run_benchmark(spec)}
 
     def start_job(self, data: dict) -> dict:
         spec = co.check(data.get("job"))
@@ -112,7 +120,7 @@ class LabServer:
 
         @app.get("/page/{name}")
         def asset(name: str):
-            if name not in ("lab.js", "lab.css"):
+            if name not in ("lab.js", "benchmark.js", "lab.css"):
                 raise HTTPException(status_code=404)
             return FileResponse(os.path.join(PAGE, name), headers={"Cache-Control": "no-cache"})
 
@@ -126,7 +134,8 @@ class LabServer:
                     "suite_runs": store.suite_runs(), "targets": tr.SCENES, "limits": tr.VARY,
                     "prompts": tr.PROMPTS, "max_trials": tr.MAX_TRIALS, "max_ai_trials": tr.MAX_AI_TRIALS,
                     "max_tasks": tr.MAX_TASKS, "faults": sophia.FAULTS, "max_rounds": MAX_ROUNDS,
-                    "learnings": store.learnings(), "learn_tasks": ln.TASKS, "repeats": store.all_repeats(),
+                    "learnings": store.learnings(), "learn_tasks": ln.TASKS, "benchmarks": store.benchmarks.all(),
+                    "harnesses": {k: {"label": h.label, "effort": h.effort} for k, h in HARNESSES.items()}, "benchmark_limits": bm.LIMITS,
                     "jobs": store.jobs(), "learned": store.learned(),
                     "job_tasks": {k: {**ln.TASKS[k], "faults": faults, "prompt": tr.standard_prompt(ln.TASKS[k]["scene"], ln.TASKS[k]["target"])}
                                   for k, faults in co.TASKS.items()},
@@ -147,9 +156,25 @@ class LabServer:
         def learning(key: str):
             return answer(lambda: store.learning_result(key))
 
-        @app.get("/api/repeats/{key}")
-        def repeats(key: str):
-            return answer(lambda: store.repeats_result(key))
+        @app.get("/api/benchmark/{key}")
+        def benchmark(key: str):
+            return answer(lambda: store.benchmarks.result(key))
+
+        @app.get("/api/skill-choices")
+        def skill_choices():
+            return {"skills": store.benchmarks.choices(self.config["skills_dir"])}
+
+        @app.get("/api/benchmarks.csv")
+        def benchmarks_csv(ids: str = ""):
+            """One line per practice, of these benchmarks (ids separated by commas) or of all."""
+            out = io.StringIO()
+            writer = csv.DictWriter(out, bm.FIELDS)
+            writer.writeheader()
+            try:
+                writer.writerows(store.benchmarks.table(ids.split(",") if ids else [b["id"] for b in store.benchmarks.all()]))
+            except tr.ExperimentError as e:
+                raise HTTPException(status_code=404, detail=str(e)) from e
+            return Response(out.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="k1-benchmarks.csv"'})
 
         @app.get("/api/job/{key}")
         def job(key: str):
@@ -206,10 +231,10 @@ class LabServer:
                 raise Busy("stop it first")
             store.delete_learning(d.get("id"))
 
-        def delete_repeats(d):
-            if lab.busy() and lab.now.get("repeats") == d.get("id"):
+        def delete_benchmark(d):
+            if lab.busy() and lab.now.get("benchmark") == d.get("id"):
                 raise Busy("stop it first")
-            store.delete_repeats(d.get("id"))
+            store.benchmarks.delete(d.get("id"))
 
         def delete_job(d):
             if lab.busy() and lab.now.get("job") == d.get("id"):
@@ -227,9 +252,10 @@ class LabServer:
             "run-learning": self.start_learning,
             "resume-learning": lambda d: lab.resume_learning(d.get("id"), d.get("max_cost_usd")),
             "delete-learning": delete_learning,
-            "run-repeats": self.start_repeats,
-            "resume-repeats": lambda d: lab.resume_repeats(d.get("id"), d.get("max_cost_usd")),
-            "delete-repeats": delete_repeats,
+            "plan-benchmark": self.plan_benchmark,
+            "run-benchmark": self.start_benchmark,
+            "resume-benchmark": lambda d: lab.resume_benchmark(d.get("id"), d.get("max_cost_usd")),
+            "delete-benchmark": delete_benchmark,
             "run-job": self.start_job,
             "resume-job": lambda d: lab.resume_job(d.get("id"), d.get("max_cost_usd"), d.get("repaired") is True),
             "delete-job": delete_job,

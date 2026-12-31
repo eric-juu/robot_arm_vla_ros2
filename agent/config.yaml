@@ -12,7 +12,8 @@ openai_reasoning_effort: null   # e.g. low | medium | high, for OpenAI reasoning
 # models the web page's agent card can choose from in `k1-agent serve`, the first is the default
 # (same names as `k1-agent eval`; --models overrides it). Empty: just provider/models above.
 serve_models: []                # e.g. [claude-code:claude-opus-5-5, claude-code:claude-sonnet-5-5, gpt-6-astra, codex:gpt-6-astra]
-# the models `k1-agent lab` and the simulator page offer (same names); the Lab also takes any other you type
+# the models `k1-agent lab` and the simulator page offer, as harness:model@effort (the effort is optional). The harnesses are
+# listed in k1_agent/harnesses.py; the Lab also takes any other model you type
 lab_models:
   - claude-code:claude-opus-5-6
   - claude-code:claude-opus-5-5
@@ -69,4 +70,5 @@ profile: teach                  # teach (free joint motion) | operate (taught po
 
 runs_dir: ~/.k1_agent/runs      # traces: <runs_dir>/<time>-<task>/trace.jsonl + frames
 results_dir: ~/.k1_agent/eval-results   # `k1-agent eval` results, one folder per run
+experiments_dir: ~/.k1_agent/experiments        # everything the Lab saves: benchmarks, runs, jobs, what the AIs wrote. The only copy
 skills_dir: skills              # the skill library, versioned in the repo (relative to this file)

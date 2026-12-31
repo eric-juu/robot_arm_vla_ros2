@@ -8,7 +8,8 @@ Experiments and runs on disk, in one folder (`experiments_dir`, ~/.k1_agent/expe
     suites/<id>.json            benchmark suites made in the Lab
     suite-runs/<id>.json        a run of a suite: the suite, and the ids of its runs, one per task
     learning/<id>.json          a learning run (lab.learning): its spec, and the ids of its runs
-    repeats/<id>.json           repeated practice (lab.repeats): its spec, the id of its run, and how each program did
+    benchmarks/<id>/            a benchmark (lab.benchmark): about.json, every run of a program in tests.jsonl, the skills it starts with
+    repeats/<id>.json           repeated practice, the benchmark's forerunner: only read
     jobs/<id>.json              a job (lab.coordinator): its spec, its log, and the ids of its runs
     learned/<name>.md, .py      skills that jobs learned and accepted, for the simulator only; learned/old/ keeps replaced ones
     bench/<id>/report.json      a self-running test (k1_agent.bench, k1_agent.blocks), and a picture of each step that didn't work
@@ -30,7 +31,7 @@ from k1_agent.lab.trials import BASELINES, ExperimentError, check, check_suite, 
 from k1_agent.skills import SkillLibrary
 
 SHARED = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "experiments")
-PARENTS = ("suite", "learning", "repeats", "job")        # a run that is part of one of these names it
+PARENTS = ("suite", "learning", "repeats", "benchmark", "job")        # a run that is part of one of these names it
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 
 
@@ -72,6 +73,8 @@ class Store:
         self._lock = threading.Lock()
         for kind in ("experiments", "runs", "suites", "suite-runs", "bench", "learning", "repeats", "jobs", "learned"):
             os.makedirs(os.path.join(folder, kind), exist_ok=True)
+        from k1_agent.lab.benchmark import Shelf
+        self.benchmarks = Shelf(self)
 
     @staticmethod
     def _id(key) -> str:
@@ -305,67 +308,6 @@ class Store:
             except (ValueError, OSError, KeyError):
                 continue
         return found
-
-    # ---- repeated practice ----
-
-    def new_repeats(self, spec: dict, versions: dict) -> str:
-        from k1_agent.lab.learning import tries_of
-        from k1_agent.lab.repeats import VERSIONS, check as check_repeats
-
-        spec = check_repeats(spec)
-        key = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
-        run = self.new_run(tries_of({**spec, "tries": len(VERSIONS) * spec["repeats"], "max_trial_usd": spec["learn_usd"]}, "practice",
-                                    [spec["model"]], spec["max_cost_usd"]), versions, repeats=key)
-        self._write(os.path.join(self.folder, "repeats", key + ".json"),
-                    {"spec": spec, "started": time.strftime("%Y-%m-%d %H:%M"), "note": "", "finished": False, "versions": versions,
-                     "practice": run, "tests": {}})
-        return key
-
-    def _repeats(self, key: str) -> str:
-        path = os.path.join(self.folder, "repeats", self._id(key) + ".json")
-        if not os.path.isfile(path):
-            raise ExperimentError("no such repeated practice")
-        return path
-
-    def repeats(self, key: str) -> dict:
-        return {**_json(self._repeats(key)), "id": key}
-
-    def update_repeats(self, key: str, **changes):
-        path = self._repeats(key)
-        with self._lock:
-            self._write(path, {**_json(path), **changes})
-
-    def repeats_result(self, key: str) -> dict:
-        """With a line per version, and what each session wrote."""
-        from k1_agent.lab.repeats import summary
-
-        about = self.repeats(key)
-        rows, lines = self.rows(about["practice"]), []
-        for line in summary(about["spec"], rows, about["tests"]):
-            for session in line["sessions"]:
-                library = SkillLibrary(os.path.join(self.trial_dir(about["practice"], about["spec"]["model"], session["trial"]), "skills"))
-                session["skills"] = [{"name": n, "note": library.read(n, pending=True), "code": library.read_code(n, pending=True)}
-                                     for n in (session["practice"] or {}).get("skills", [])]
-            lines.append(line)
-        return {**about, "lines": lines, "cost_usd": round(sum(r.get("cost_usd") or 0 for r in rows), 4),
-                "broke_off": [{k: r.get(k) for k in ("repeat", "version", "error", "cost_usd")} for r in rows if r.get("error")]}
-
-    def all_repeats(self) -> list[dict]:
-        found = []
-        for name in sorted(os.listdir(os.path.join(self.folder, "repeats")), reverse=True):
-            try:
-                about = self.repeats(name.removesuffix(".json"))
-                found.append({k: about[k] for k in ("id", "started", "note", "finished")} | {k: about["spec"][k] for k in ("name", "model")})
-            except (ValueError, OSError, KeyError):
-                continue
-        return found
-
-    def delete_repeats(self, key: str):
-        try:
-            self.delete_run(self.repeats(key)["practice"])
-        except ExperimentError:                     # already gone
-            pass
-        os.remove(self._repeats(key))
 
     def delete_learning(self, key: str):
         about = self.learning(key)

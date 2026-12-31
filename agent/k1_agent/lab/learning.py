@@ -73,7 +73,8 @@ WHAT YOU HAVE
 You have about {minutes} minutes and ${usd:.2f}. The session can end without warning, so save early and save again
 whenever you have something better. Call done when your skill works reliably, or when you can't improve it.
 
-CHECK THE RESULT
+"""
+RESULT = """CHECK THE RESULT
 On a real bench there is no simulator to ask. So a skill has to check its own result with what the other AI will have: the
 camera, the joints, the gripper, and the board's console if there is a read_console tool. "I made the moves" is no evidence that the task is done. How to check is up to you.
 - A program returns {{"task_done": True, False or None, "evidence": "what it measured"}}. True only if it measured that
@@ -82,11 +83,36 @@ camera, the joints, the gripper, and the board's console if there is a read_cons
 Saying it is done when it isn't is worse than saying "not sure": the next step on the bench would build on it. We count
 both how often the task is done and how often a skill or an AI wrongly says so.
 
-PROGRAMS
+"""
+PROGRAMS = """PROGRAMS
 A program defines `run(k1)`. It may `import math` and nothing else, and it can't see pictures, only measure them. Every
 call returns a dict with "ok". What it prints comes back to you.
 {api}"""
+LEARN += RESULT + PROGRAMS
 
+
+WRITE = """You are to write a program with which a robot arm does a task. You can't try it: nothing here moves the arm. Nobody helps you.
+
+THE TASK
+{task}
+
+HOW IT WILL COUNT
+Your program runs by itself, without an AI, once on each of {checks} layouts you haven't seen. It has {steps} motion steps and
+the saved poses. The simulator then decides whether the task was done.
+
+WHAT YOU HAVE
+- the camera and the measuring tools, for a look at one layout that differs from the others the way they differ among themselves.
+- save_skill_draft: save a skill: a note, and the program, which has to do the whole task. Only what you save counts. Saving
+  under the same name replaces it.
+You have about {minutes} minutes and ${usd:.2f}. The session can end without warning, so save early. Call done when it is saved.
+
+""" + RESULT + PROGRAMS
+
+KNOWN = """
+
+SKILLS FROM OTHER TASKS
+The library has skills that were learned on other tasks: {names}. list_skills and read_skill show them, with their programs.
+Use whatever helps. What you save has to work without them: a program can't start another skill, so copy what you need."""
 
 RECORD = """- practice_steps and practice_step: the record of every step of your tries on a layout, by a program or by hand: what was
   called, what came back, where the arm was before and after, and the camera frame. Use them to find where a try went wrong.
@@ -157,11 +183,13 @@ def on_workers(lab, scene: str, count: int, work) -> str:
 
 
 def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra: str = "", known: str | None = None, trial: int = 0,
-             record: bool = False) -> dict:
+             record: bool = False, write: bool = False) -> dict:
     """One practice session, as `trial` of `run`; returns its row. `extra` is added to what the AI is told, and the skills
-    in the folder `known` are there for it to read. `record`: it can look up every step of its tries."""
+    in the folder `known` are there for it to read. `record`: it can look up every step of its tries. `write`: no practice at all, it only looks
+    and writes a program."""
     from k1_agent.cli import build_task_runner, make_toolbox
     from k1_agent.evals.evaluate import parse_model
+    from k1_agent.harnesses import CLIS, section
     from k1_agent.prompts import api_doc
 
     folder = lab.store.trial_dir(run, model, trial)
@@ -176,15 +204,16 @@ def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra
     worker.now = {"run": run, "task": "practice", "model": model, "trial": trial}
     config = {k: v for k, v in lab.config.items() if k != "config_path"}
     timeout = 60 * (spec["learn_minutes"] + GRACE_MINUTES)
-    config.update(runs_dir=folder, skills_dir=skills.root, practice={**desk.access, "record": record}, max_turns=400, **tr.room(spec, config),
-                  claude_code={**(config.get("claude_code") or {}), "max_budget_usd": budget, "timeout": timeout},
-                  antigravity={**(config.get("antigravity") or {}), "max_budget_usd": budget, "timeout": timeout},
-                  codex={**(config.get("codex") or {}), "timeout": timeout})
+    config.update(runs_dir=folder, skills_dir=skills.root, practice=None if write else {**desk.access, "record": record}, max_turns=400,
+                  **tr.room(spec, config))
+    for name, harness in CLIS.items():
+        limit = {"max_budget_usd": budget} if harness.stops_at_cost else {}
+        config[section(name)] = {**(config.get(section(name)) or {}), **limit, "timeout": timeout}
     path = os.path.join(folder, "config.yaml")
     with open(path, "w", encoding="utf-8") as f:
         yaml.safe_dump(config, f)
     config["config_path"] = path
-    args = argparse.Namespace(url=worker.sim.url, provider=None, model=None, profile="teach", allow_motion=True,
+    args = argparse.Namespace(url=worker.sim.url, provider=None, model=None, profile="teach", allow_motion=not write,
                               allow_enable=False, max_steps=None, attempts=None)
     row = {"model": model, "trial": trial, "ok": False, "outcome": "broke off", "claimed": False, "said": "", "wall_s": 0.0,
            "cost_usd": None, "budget": budget, "skills": [], "layouts": []}
@@ -193,7 +222,7 @@ def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra
         desk.new()
         worker.client.clear_stopped()
         worker.client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=worker.client.state_seq)
-        task = LEARN.format(task=spec["prompt"], steps=config["max_steps"], minutes=spec["learn_minutes"], usd=budget, checks=spec["checks"], record=RECORD if record else "",
+        task = (WRITE if write else LEARN).format(task=spec["prompt"], steps=config["max_steps"], minutes=spec["learn_minutes"], usd=budget, checks=spec["checks"], record=RECORD if record else "",
                             api=api_doc(make_toolbox(config, args, worker.client))) + extra
         run_task, _ = build_task_runner(config, args, worker.client, log=lambda text: None, spec=parse_model(model))
         result = run_task(task, "tools", worker.page.operator)
@@ -207,7 +236,7 @@ def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra
     written = [s["name"] for s in skills.pending()]
     row.update(ok=bool(written), outcome=f"wrote {', '.join(written)}" if written else "wrote no skill", claimed=result.success,
                said=(result.summary or "")[:600], reason=result.reason, wall_s=round(time.monotonic() - began, 1),
-               cost_usd=result.cost_usd, calls=result.llm_calls, skills=written, layouts=desk.log)
+               cost_usd=result.cost_usd, calls=result.llm_calls, skills=written, layouts=[] if write else desk.log)
     if result.reason in ("error", "stopped"):
         row.update(ok=False, error="stopped" if result.reason == "stopped" else (result.summary or "error")[:300])
     return row

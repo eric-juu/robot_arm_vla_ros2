@@ -26,8 +26,8 @@
       <ul id="runs"></ul>
       <div class="head"><h2>Can it learn by itself?</h2><button id="new-learning">New</button></div>
       <ul id="learnings"></ul>
-      <div class="head"><h2>Repeated practice</h2><button id="new-repeats">New</button></div>
-      <ul id="repeats"></ul>
+      <div class="head"><h2>Benchmarks</h2><button id="new-benchmark">New</button></div>
+      <ul id="benchmarks"></ul>
       <h2>Tests that run by themselves</h2>
       <div class="row"><button id="new-bench">New test</button><button id="show-failures">What keeps failing</button></div>
       <ul id="benches"></ul>
@@ -192,37 +192,53 @@
       <div id="lr-skills"></div>
     </section>
 
-    <section id="repeats-form" class="card" hidden>
-      <h2>Repeated practice</h2>
-      <p>One model practises the same task several times, each time from nothing, because one session can be good or bad luck. Every program it writes then runs without an AI on the same new layouts.</p>
-      <p>Comparing the two versions shows whether it learns better when it can look up every step of its failed tries.</p>
+    <section id="benchmark-form" class="card" hidden>
+      <h2>Benchmark</h2>
+      <p>An AI writes a program for a task. The program then runs without an AI on new layouts, and the simulator decides whether it worked. Everything below can be changed.</p>
       <div class="fields">
-        <label class="field">Task <select id="r-task"></select></label>
-        <label class="field">Model <select id="r-model"></select></label>
-        <label class="field">What it sees of a failed try <select id="r-versions"><option value="plain,record">compare both</option><option value="plain">only the end result</option><option value="record">every step</option></select></label>
-        <label class="field">Practices per version <input id="r-repeats" type="number" min="1" max="10" value="3"></label>
-        <label class="field">New layouts for each program <input id="r-checks" type="number" min="1" max="200" value="50"></label>
-        <label class="field">Most a practice may cost (US$) <input id="r-learn" type="number" min="0.5" max="100" step="any" value="4"></label>
-        <label class="field">Practice time (minutes) <input id="r-minutes" type="number" min="1" max="240" value="60"></label>
-        <label class="field">Seed of the new layouts <input id="r-seed" type="number" min="100" max="1000000" value="301" title="100 or higher: lower seeds are for practice"></label>
-        <label class="field">Limit for everything (US$) <input id="r-cost" type="number" min="0.5" max="1000" step="any" value="24"></label>
+        <label class="field">What do you want to find out? <select id="bm-question">
+          <option value="learn">How well does each model learn?</option>
+          <option value="experience">Does it get cheaper with experience?</option>
+          <option value="transfer">Do skills help on a new task?</option>
+          <option value="test">Test programs that exist already (no AI, free)</option></select></label>
+        <label class="field">Name <input id="bm-name" type="text" maxlength="80" autocomplete="off" placeholder="made from the tasks"></label>
       </div>
-      <p class="muted">With a subscription this uses up your plan's limits instead of dollars. Only the practice costs something.</p>
-      <p id="r-error" class="error" role="alert"></p>
-      <button class="primary" id="r-run">Start</button>
+      <p id="bm-explain" class="muted"></p>
+      <h3>Tasks</h3>
+      <div id="bm-tasks" class="models"></div>
+      <div id="bm-ai">
+        <h3>Models</h3>
+        <div id="bm-models" class="models"></div>
+        <div class="row"><input id="bm-other" type="text" placeholder="another one, e.g. codex:gpt-6-astra@high" aria-label="Another model" autocomplete="off">
+          <button type="button" id="bm-add">Add</button>
+          <label class="row effort">Effort <select id="bm-effort"><option value="">each tool's own default</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select></label></div>
+      </div>
+      <h3 id="bm-starts-title">What it starts with</h3>
+      <div id="bm-conditions"></div>
+      <button type="button" id="bm-more-conditions">Add another start to compare</button>
+      <h3>How much</h3>
+      <div class="fields" id="bm-numbers"></div>
+      <label class="model"><input id="bm-again" type="checkbox"><span>Go back at the end to the tasks whose skill wasn't good enough<small>only with "keeps what it learns"</small></span></label>
+      <label class="model"><input id="bm-reference" type="checkbox" checked><span>Also show a reference without AI<small>free: a fixed program that knows where everything is, to show that the layouts can be done</small></span></label>
+      <p id="bm-plan" role="status"></p>
+      <ul id="bm-warnings" class="muted"></ul>
+      <p id="bm-error" class="error" role="alert"></p>
+      <button class="primary" id="bm-run">Start</button>
     </section>
 
-    <section id="repeats-result" class="card" hidden>
-      <h2 id="rr-name"></h2>
-      <p id="rr-about" class="muted"></p>
-      <p id="rr-note" role="status"></p>
-      <div class="row" id="rr-actions"></div>
-      <div id="rr-live" class="live"></div>
-      <div class="scroll"><table id="rr-table" class="compare"></table></div>
-      <h3>Each practice</h3>
-      <div class="scroll"><table id="rr-sessions" class="compare"></table></div>
-      <h3>What they wrote</h3>
-      <div id="rr-skills"></div>
+    <section id="benchmark-result" class="card" hidden>
+      <h2 id="br-name"></h2>
+      <p id="br-about" class="muted"></p>
+      <p id="br-note" role="status"></p>
+      <div class="row" id="br-actions"></div>
+      <div id="br-live" class="live"></div>
+      <label class="field" id="br-compare-field">Show together with <select id="br-compare"></select></label>
+      <div class="row" id="br-others"></div>
+      <h3>Success: programs that worked on new layouts, without AI</h3>
+      <div class="scroll"><table id="br-table" class="compare"></table></div>
+      <div id="br-charts"></div>
+      <details class="more"><summary>Each practice</summary><div class="scroll"><table id="br-sessions" class="compare"></table></div></details>
+      <details class="more"><summary>What they wrote</summary><div id="br-skills"></div></details>
     </section>
 
     <section id="bench-form" class="card" hidden>
@@ -264,5 +280,6 @@
   </main>
   <div id="tip" role="tooltip" hidden></div>
   <script src="/page/lab.js"></script>
+  <script src="/page/benchmark.js"></script>
 </body>
 </html>

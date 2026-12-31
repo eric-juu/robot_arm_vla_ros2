@@ -86,6 +86,8 @@ Experiments in `agent/experiments/`, and suites in `agent/experiments/suites/`, 
 
 **Can it learn by itself?** gives a model a task without any skill, lets it practise and write one, and tests that with a fresh AI. See [docs/learning.md](../docs/learning.md).
 
+**Benchmarks** repeat that for any models and tasks, and show success against cost and whether skills carry over. See [docs/benchmark-learning.md](../docs/benchmark-learning.md).
+
 **Tests that run by themselves** press the board's buttons, or pick up a block again and again, without an AI, and check their own work: `k1-agent bench board`, `k1-agent bench blocks`, or "New test" in the Lab. `k1-agent bench failures` lists what keeps failing. See [docs/self-running-tests.md](../docs/self-running-tests.md).
 
 ## Running a task
@@ -117,7 +119,7 @@ To run the agent on another machine, add `--url https://<link>.trycloudflare.com
 | Codex | `codex` / `codex:<model>` | the signed-in ChatGPT account | install Codex and `codex-code-mode-host` next to it, `codex login` (`--device-auth` without a browser) |
 | Antigravity | `antigravity` / `antigravity:<model>` | the quota of the signed-in Google account | install Antigravity's CLI, `agy login`; `agy models` lists the models |
 
-`<model>@<effort>` sets a reasoning effort (API models, Claude Code, Codex and Antigravity). Model ids and the default for each provider are in `config.yaml`; prices in `pricing.yaml`.
+`<model>@<effort>` sets a reasoning effort (API models, Claude Code, Codex and Antigravity). Model ids and the default for each provider are in `config.yaml`; prices in `pricing.yaml`. The providers themselves are listed in `k1_agent/harnesses.py`.
 
 Claude Code, Codex and Antigravity run headless, one session per task, and are locked down the same way:
 - their only tools are the k1 MCP tools (Claude Code: `--tools ""`; Codex has no such switch, so its own tools are turned off one by one and the rest is fenced into a read-only sandbox; recheck `k1_agent/codex.py` after upgrading Codex; Antigravity: an agent without its built-in tools, and `antigravity_gate.py` refuses every call except the k1 tools and opening their pictures);

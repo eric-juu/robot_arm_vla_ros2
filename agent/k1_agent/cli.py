@@ -30,6 +30,7 @@ from k1_agent.claude_code import ClaudeCodeError
 from k1_agent.codex import CodexError
 from k1_agent.client import K1Client, K1Error
 from k1_agent.evals.evaluate import EvalError
+from k1_agent.harnesses import CLIS, HARNESSES, section
 from k1_agent.primitives import Primitives
 from k1_agent.skills import SkillLibrary
 from k1_agent.tools import PROFILES, ArmToolbox
@@ -62,7 +63,7 @@ def add_safety_args(p: argparse.ArgumentParser):
 
 
 def add_provider_args(p: argparse.ArgumentParser):
-    p.add_argument("--provider", choices=["anthropic", "openai", "gemini", "claude-code", "codex", "antigravity"])
+    p.add_argument("--provider", choices=list(HARNESSES))
     p.add_argument("--model")
 
 
@@ -214,32 +215,19 @@ def build_task_runner(config, args, client, log=print, spec=None):
     effort = spec.effort if spec else None
     profile = args.profile or config["profile"]
 
-    if provider_name in ("claude-code", "codex", "antigravity"):      # a coding agent's CLI, signed in to its own account
-        if provider_name == "claude-code":
-            from k1_agent.claude_code import ClaudeCodeRunner as Runner, login_status
+    if provider_name in CLIS:           # a coding agent's CLI, signed in to its own account
+        from k1_agent.pricing import Pricing
 
-            cc, label, extra = config.get("claude_code") or {}, "Claude Code", {}
-            command = cc.get("command") or "claude"
+        harness = CLIS[provider_name]
+        Runner, error, login_status = harness.load()
+        cc, label, extra = config.get(section(provider_name)) or {}, harness.label, {}
+        command = cc.get("command") or harness.command
+        if harness.stops_at_cost:
             extra["max_budget_usd"] = cc.get("max_budget_usd")
-            error, sign_in = ClaudeCodeError, "`k1-agent login`"
-        elif provider_name == "antigravity":
-            from k1_agent.antigravity import AntigravityError, AntigravityRunner as Runner, login_status
-            from k1_agent.pricing import Pricing
-
-            cc, label = config.get("antigravity") or {}, "Antigravity"
-            command = cc.get("command") or "agy"
-            extra = {"pricing": Pricing.load(), "max_budget_usd": cc.get("max_budget_usd")}    # it reports tokens, not cost
-            error, sign_in = AntigravityError, "`agy login`"
-        else:
-            from k1_agent.codex import CodexError, CodexRunner as Runner, login_status
-            from k1_agent.pricing import Pricing
-
-            cc, label = config.get("codex") or {}, "Codex"
-            command = cc.get("command") or "codex"
-            extra = {"pricing": Pricing.load()}         # Codex reports tokens, not cost
-            error, sign_in = CodexError, "`codex login`"
+        if not harness.own_cost:
+            extra["pricing"] = Pricing.load()           # it reports tokens, not cost
         if not login_status(command).get("loggedIn"):
-            raise error(f"{label} is not signed in: run {sign_in} first")
+            raise error(f"{label} is not signed in: run `{harness.sign_in}` first")
         extra["effort"] = effort
         model = spec.model if spec else args.model or cc.get("model")
         model = None if model == "default" else model

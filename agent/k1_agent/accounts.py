@@ -5,28 +5,25 @@ terminal (`k1-agent login`, `codex login`, `agy login`, or an API key in the env
 import os
 import shutil
 
-PROVIDERS = {"claude-code": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "anthropic": "Anthropic API", "openai": "OpenAI API",
-             "gemini": "Gemini API"}
-KEYS = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY"}
-SIGN_IN = {"claude-code": "k1-agent login", "codex": "codex login", "antigravity": "agy login"}
-COMMANDS = {"claude-code": "claude", "codex": "codex", "antigravity": "agy"}
+from k1_agent.harnesses import CLIS, HARNESSES, section
+
+PROVIDERS = {name: h.label for name, h in HARNESSES.items()}
+KEYS = {name: h.sign_in for name, h in HARNESSES.items() if not h.cli}
 
 
 def look(config: dict) -> dict:
     """provider -> {label, ready, detail}. Asks the installed programs, which takes a few seconds."""
-    from k1_agent import antigravity, claude_code, codex
-
     found = {}
-    for provider, module in (("claude-code", claude_code), ("codex", codex), ("antigravity", antigravity)):
-        command = (config.get(provider.replace("-", "_")) or {}).get("command") or COMMANDS[provider]
+    for provider, harness in CLIS.items():
+        command = (config.get(section(provider)) or {}).get("command") or harness.command
         ready, detail = False, "not installed on this computer"
         if shutil.which(command):
             try:
-                status = module.login_status(command)
+                status = harness.load()[2](command)
                 ready = bool(status.get("loggedIn"))
                 plan = status.get("subscriptionType")
                 detail = (f"signed in, {plan} plan" if plan else "signed in") if ready else \
-                    f"not signed in: run {SIGN_IN[provider]} in a terminal"
+                    f"not signed in: run {harness.sign_in} in a terminal"
             except Exception as e:
                 detail = str(e)[:200]
         found[provider] = {"label": PROVIDERS[provider], "ready": ready, "detail": detail}
