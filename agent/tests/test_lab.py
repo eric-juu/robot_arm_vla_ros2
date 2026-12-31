@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -617,6 +618,36 @@ def test_what_is_learned_is_kept_only_if_it_works(tmp_path):
     found = {(s["condition"], s["repeat"]): work._library(s, str(tmp_path / "now")) for s in bm.sessions(about["spec"], "chip")}
     assert found == {(0, 0): [], (0, 1): [], (1, 0): ["old", "two-buttons-press"], (1, 1): ["old"]}
     assert (tmp_path / "now").is_dir() and work.spent() == 4
+
+
+def test_a_benchmark_waits_for_what_the_others_really_cost(tmp_path, monkeypatch):
+    """Two may cost 6 each. With 12 as the limit the third has to wait until one is done, and then there is enough for it."""
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    store = Store(str(tmp_path / "x"))
+    (tmp_path / "library").mkdir()
+    at_once, most = [], []
+
+    def practise(lab, spec, run, worker, model, budget, trial, **_):
+        at_once.append(trial)
+        most.append(len(at_once))
+        time.sleep(0.2 + 0.5 * (trial == 1))
+        at_once.remove(trial)
+        return {"cost_usd": 1.0, "budget": budget, "skills": [], "wall_s": 1, "outcome": "wrote no skill"}
+
+    def on_workers(lab, scene, count, work):
+        with ThreadPoolExecutor(count) as pool:
+            list(pool.map(work, range(count)))
+        return ""
+    monkeypatch.setattr(bm, "practise", practise)
+    monkeypatch.setattr(bm, "on_workers", on_workers)
+    lab = SimpleNamespace(store=store, _cancel=threading.Event())
+    for limit, done, note in ((12, 3, ""), (6.5, 1, "paused at the spending limit of $6.5")):
+        key = store.benchmarks.new({"tasks": ["chip"], "models": [GOOD], "repeats": 3, "max_cost_usd": limit}, {}, str(tmp_path / "library"))
+        most.clear()
+        assert bm.Benchmark(lab, key)._practice("chip", False) == note
+        assert len(store.benchmarks.rows(store.benchmarks.about(key))) == done and max(most) == min(done, 2)
 
 
 def test_results_of_repeated_practice_still_open(tmp_path):

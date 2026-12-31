@@ -541,13 +541,20 @@ class Benchmark:
                 with self._lock:
                     if not waiting or notes:            # after a failure that isn't the model's, the next would fail the same
                         return
-                    if self.spent() + (under_way + 1) * spec["learn_usd"] > spec["max_cost_usd"] + 0.005:
+                    too_much = self.spent() + (under_way + 1) * spec["learn_usd"] > spec["max_cost_usd"] + 0.005
+                    if too_much and under_way:
+                        pass            # those under way may cost less than their limit: look again when one is done
+                    elif too_much:
                         notes.append(f"paused at the spending limit of ${spec['max_cost_usd']:g}")
                         return
-                    session = waiting.pop(0)
-                    under_way += 1
-                    folder = os.path.join(self.shelf._dir(self.key), "skills", "now-" + "-".join(str(session[k]) for k in ("condition", "repeat", "trial")) + f"-{self.spec['models'].index(session['model'])}")
-                    known = self._library(session, folder)
+                    else:
+                        session = waiting.pop(0)
+                        under_way += 1
+                        folder = os.path.join(self.shelf._dir(self.key), "skills", "now-" + "-".join(str(session[k]) for k in ("condition", "repeat", "trial")) + f"-{self.spec['models'].index(session['model'])}")
+                        known = self._library(session, folder)
+                if too_much:
+                    time.sleep(0.5)
+                    continue
                 condition, seed = self.spec["conditions"][session["condition"]], spec["practice_seed"] + session["repeat"] + (self.spec["repeats"] if again else 0)
                 row = practise(self.lab, {**spec, "practice_seed": seed}, run, worker, session["model"], spec["learn_usd"], extra=KNOWN.format(names=", ".join(known)) if known else "",
                                known=folder, trial=session["trial"], record=condition["record"], write=self.spec["how"] == "write")
