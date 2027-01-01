@@ -43,6 +43,7 @@ function openBenchmark(spec) {
     el("input", {id: `bm-${k}`, type: "number", min: limits[k][1] * factor(k), max: limits[k][2] * factor(k), step, value: (spec ? spec[k] : limits[k][0]) * factor(k), title: why}), why ? el("small", {textContent: why}) : null)));
   $("bm-again").checked = !!spec && spec.again;
   $("bm-reference").checked = !spec || spec.reference;
+  $("bm-must").checked = !spec || !!spec.must_write;
   conditions = spec ? spec.conditions.map((c) => ({...c, skills: [...c.skills]})) : QUESTIONS[question][2]();
   if (spec && spec.how !== "test") typedModels = [...new Set([...typedModels, ...spec.models])];
   renderBenchmarkModels(spec ? spec.models : null);
@@ -87,6 +88,7 @@ function showConditions() {
   $("bm-more-conditions").textContent = how === "test" ? "Add another program" : "Add another start to compare";
   $("bm-more-conditions").disabled = conditions.length >= 6;
   $("bm-again").closest("label").hidden = !conditions.some((c) => c.keep);
+  $("bm-must").closest("label").hidden = how !== "practise";
   for (const k of ["repeats", "learn_usd", "learn_minutes", "max_cost_usd", "practice_seed", "at_once"]) $(`bm-${k}`).closest("label").hidden = how === "test";
   $("bm-admit_checks").closest("label").hidden = !conditions.some((c) => c.keep);
   const usable = skillChoices.filter((s) => how !== "test" || s.code), named = (ref) => skillChoices.find((s) => s.ref === ref) || {name: ref, from: ""};
@@ -117,7 +119,7 @@ $("bm-more-conditions").addEventListener("click", () => {
 function readBenchmark() {
   const effort = $("bm-effort").value, takes = (m) => (library.harnesses[m.split(":")[0]] || {}).effort;
   const spec = {how: QUESTIONS[$("bm-question").value][0], name: $("bm-name").value.trim() || null, tasks: checked($("bm-tasks")), conditions, again: $("bm-again").checked,
-    models: checked($("bm-models")).map((m) => effort && !m.includes("@") && takes(m) ? `${m}@${effort}` : m), reference: $("bm-reference").checked};
+    models: checked($("bm-models")).map((m) => effort && !m.includes("@") && takes(m) ? `${m}@${effort}` : m), reference: $("bm-reference").checked, must_write: $("bm-must").checked};
   for (const k of Object.keys(NUMBERS)) spec[k] = +$(`bm-${k}`).value / factor(k);
   return spec;
 }
@@ -228,6 +230,9 @@ function drawResults() {
     }), ...(references.some(Boolean) ? [el("tr", {}, el("th", {scope: "row"}, "Reference", el("small", {textContent: "a fixed program, no AI"})),
       ...references.map((r) => el("td", {}, r ? percent(r.ok / r.tests) : "–", r ? el("small", {textContent: `${r.ok} of ${r.tests}`}) : null)), ...(taskKeys.length > 1 ? [el("td", {textContent: ""})] : []), el("td"), el("td", {textContent: "free"}), el("td"))] : [])));
   if (seeds.size > 1) $("br-table").append(el("caption", {className: "muted", textContent: "These benchmarks used different layouts or numbers of tests, so small differences mean nothing."}));
+
+  const told = new Set(lines.filter((l) => !l.free && l.b.spec.how === "practise").map((l) => !!l.b.spec.must_write));
+  if (told.size > 1) $("br-table").append(el("caption", {className: "muted", textContent: "These benchmarks gave the AIs different instructions: only some said that nothing but a program counts."}));
 
   const paid = lines.filter((l) => !l.free);
   $("br-charts").replaceChildren(...[costChart(paid), experienceChart(paid, taskKeys), startsChart(all, taskKeys)].filter(Boolean));

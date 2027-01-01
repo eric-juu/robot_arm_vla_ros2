@@ -90,6 +90,30 @@ call returns a dict with "ok". What it prints comes back to you.
 {api}"""
 LEARN += RESULT + PROGRAMS
 
+# The same practice when only a program counts (benchmarks): says so, and that giving up early costs points.
+LEARN_PROGRAM = """You are practising a task in a simulator, to write a program that does it. Nobody helps you.
+
+THE TASK
+{task}
+
+HOW IT WILL COUNT
+Your program runs by itself, without an AI, once on each of {checks} layouts you haven't seen. It has {steps} motion steps and
+the saved poses (not the ones you save). The simulator then decides whether the task was done. The score is how often it was.
+Without a saved program the score is 0, whatever the note says. A program that works on some layouts beats none.
+Doing the task yourself doesn't count either: the layout in front of you is only for practice.
+
+WHAT YOU HAVE
+- practice_new_layout: start again on a new layout, as often as you like. The layouts differ the way the real ones will.
+- practice_check: what really happened on this layout. Your program can't ask that.
+- practice_program: try a program on 1 to 3 new layouts.
+{record}- save_skill_draft: save a skill: a note, and the program, which has to do the whole task. Only what you save counts. Saving
+  under the same name replaces it.
+You have about {minutes} minutes and ${usd:.2f}. They are there to be used: when something fails, find out why, change the program
+and try it again. The session can end without warning, so save a program early, and again whenever you have a better one.
+Call done when your saved program worked on at least 6 new layouts in a row, or when the time or the money is nearly used up.
+
+""" + RESULT + PROGRAMS
+
 
 WRITE = """You are to write a program with which a robot arm does a task. You can't try it: nothing here moves the arm. Nobody helps you.
 
@@ -183,10 +207,10 @@ def on_workers(lab, scene: str, count: int, work) -> str:
 
 
 def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra: str = "", known: str | None = None, trial: int = 0,
-             record: bool = False, write: bool = False) -> dict:
+             record: bool = False, write: bool = False, must_write: bool = False) -> dict:
     """One practice session, as `trial` of `run`; returns its row. `extra` is added to what the AI is told, and the skills
     in the folder `known` are there for it to read. `record`: it can look up every step of its tries. `write`: no practice at all, it only looks
-    and writes a program."""
+    and writes a program. `must_write`: it is told that only a program counts."""
     from k1_agent.cli import build_task_runner, make_toolbox
     from k1_agent.evals.evaluate import parse_model
     from k1_agent.harnesses import CLIS, section
@@ -222,7 +246,7 @@ def practise(lab, spec: dict, run: str, worker, model: str, budget: float, extra
         desk.new()
         worker.client.clear_stopped()
         worker.client.wait_for(lambda s: s.get("ready"), timeout=3.0, after_seq=worker.client.state_seq)
-        task = (WRITE if write else LEARN).format(task=spec["prompt"], steps=config["max_steps"], minutes=spec["learn_minutes"], usd=budget, checks=spec["checks"], record=RECORD if record else "",
+        task = (WRITE if write else LEARN_PROGRAM if must_write else LEARN).format(task=spec["prompt"], steps=config["max_steps"], minutes=spec["learn_minutes"], usd=budget, checks=spec["checks"], record=RECORD if record else "",
                             api=api_doc(make_toolbox(config, args, worker.client))) + extra
         run_task, _ = build_task_runner(config, args, worker.client, log=lambda text: None, spec=parse_model(model))
         result = run_task(task, "tools", worker.page.operator)

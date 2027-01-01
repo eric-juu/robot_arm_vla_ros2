@@ -512,7 +512,7 @@ def finished_benchmark(ask, wait, key):
 def test_a_benchmark(lab):
     """Practice with and without the record; then the program it wrote helps on a task the model can't try, and runs alone."""
     server, ask, wait, _ = lab
-    spec = {"tasks": ["two-buttons"], "spread": 0, "models": ["claude-code:pupil"], "repeats": 1, "checks": 2, "learn_usd": 1, "max_cost_usd": 1.1, "at_once": 2,
+    spec = {"tasks": ["two-buttons"], "spread": 0, "models": ["claude-code:pupil"], "repeats": 1, "checks": 2, "learn_usd": 1, "max_cost_usd": 1.1, "at_once": 2, "must_write": True,
             "conditions": [{"name": "plain", "record": False}, {"name": "record"}]}
     planned = ask("api/do/plan-benchmark", {"benchmark": spec})
     assert (planned["practices"], planned["most_usd"], planned["tests"]) == (2, 2, 4) and any("limit of $1.1" in w for w in planned["warnings"])
@@ -558,6 +558,7 @@ def test_benchmarks_are_checked():
                   {"conditions": [{"name": "a", "skills": "x"}]}, {"name": "x" * 81}, {"how": "test"}, {"repeats": 10, "conditions": [{"name": str(i), "keep": True} for i in range(3)]}):
         with pytest.raises(tr.ExperimentError):
             bm.check({**LEARN, **wrong})
+    assert not clean["must_write"] and bm.check({**LEARN, "must_write": True})["must_write"] and not bm.check({**LEARN, "must_write": True, "how": "write"})["must_write"]
     order = bm.sessions(clean, "chip")
     assert len({bm.identity(s) for s in order}) == len(order) == 8 and order[0]["model"] == GOOD and order[4]["condition"] == 1
     back = bm.sessions(clean, "chip", True)

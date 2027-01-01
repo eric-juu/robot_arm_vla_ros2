@@ -79,6 +79,7 @@ def check(spec: dict) -> dict:
     clean["conditions"] = _conditions(spec.get("conditions"), how)
     clean["again"] = bool(spec.get("again")) and any(c["keep"] for c in clean["conditions"])
     clean["reference"] = bool(spec.get("reference", True))
+    clean["must_write"] = bool(spec.get("must_write")) and how == "practise"      # without it: the instructions used until 2026-12-31
     if how == "test":
         models, clean["repeats"] = [NO_AI], 1
     elif not isinstance(models, list) or not models or any(m in tr.BASELINES for m in map(str, models)):
@@ -557,7 +558,8 @@ class Benchmark:
                     continue
                 condition, seed = self.spec["conditions"][session["condition"]], spec["practice_seed"] + session["repeat"] + (self.spec["repeats"] if again else 0)
                 row = practise(self.lab, {**spec, "practice_seed": seed}, run, worker, session["model"], spec["learn_usd"], extra=KNOWN.format(names=", ".join(known)) if known else "",
-                               known=folder, trial=session["trial"], record=condition["record"], write=self.spec["how"] == "write")
+                               known=folder, trial=session["trial"], record=condition["record"], write=self.spec["how"] == "write",
+                               must_write=bool(self.spec.get("must_write")))
                 shutil.rmtree(folder, ignore_errors=True)
                 pending = os.path.join(self.lab.store.trial_dir(run, session["model"], session["trial"]), "skills", "pending")
                 row.update(session, program=newest_program(pending, row["skills"]), known=known)

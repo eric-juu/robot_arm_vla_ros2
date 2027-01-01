@@ -22,6 +22,7 @@ It's in the Lab (`k1-agent lab`): press **New** next to **Benchmarks** and choos
 - **What it starts with:** any skills saved here, from the skill library, jobs, or earlier practices. "What the same model wrote" gives practice 1 the program of the earlier practice 1, and so on. Up to 6 different starts can be compared.
 - **Keeps what it learns:** a skill joins the library for the tasks after it if its program works on 8 of 10 separate layouts, without a wrong "done". The AI can also go back at the end to the tasks whose skill wasn't good enough.
 - **Can look up every step of a failed try:** otherwise it only sees how the try ended, what its program printed and the last picture.
+- **Only a program counts:** tells the AI that notes score 0 and that it should use its budget. Benchmarks until December 31, 2026 used older instructions in which a program sounds optional. Compare models with the same setting.
 - **How much:** practices, new layouts, cost and time limits, seeds, and how far things move.
 
 Before you press Start, the form says how many practices that is, what it can cost at most, and what to know about the models you chose.
